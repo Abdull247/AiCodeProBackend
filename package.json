@@ -1,12 +1,1 @@
-{
-  "name": "app",
-  "version": "1.0.0",
-  "description": "Minimal Fastify server",
-  "main": "index.js",
-  "scripts": {
-    "start": "node index.js"
-  },
-  "dependencies": {
-    "fastify": "^4.28.1"
-  }
-}
+{"name": "aicode-pro-backend", "version": "1.0.0", "description": "AiCode Pro mini marketplace backend: skills today, agents and prompts later", "main": "index.js", "scripts": {"start": "node index.js"}, "engines": {"node": ">=18"}, "dependencies": {"fastify": "^4.28.1"}}
