@@ -1,0 +1,18 @@
+# Render Blueprint for AiCodeProBackend.
+# Deploying a new service from this file (New > Blueprint) creates the web
+# service with the right build/start commands, so `node start` mishaps can't
+# happen again. Existing services can simply set Start Command to: npm start
+services:
+  - type: web
+    name: aicodepro-backend
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: LOG_LEVEL
+        value: info
+    autoDeploy: true
