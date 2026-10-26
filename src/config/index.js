@@ -27,6 +27,28 @@ module.exports = {
       limits: {
         maxInstructionsLength: 200000
       }
+    },
+    // Prompt fragments: the app turns them into `<NN>-<title>.md` files.
+    prompts: {
+      dir: path.join(dataRoot, "prompts"),
+      pagination: {
+        defaultPageSize: 20,
+        maxPageSize: 100
+      },
+      limits: {
+        maxBodyLength: 100000
+      }
+    },
+    // Sub-agent definitions: app writes them as `agents/<name>.md` frontmatter files.
+    subagents: {
+      dir: path.join(dataRoot, "subagents"),
+      pagination: {
+        defaultPageSize: 20,
+        maxPageSize: 100
+      },
+      limits: {
+        maxPromptLength: 100000
+      }
     }
   }
 };

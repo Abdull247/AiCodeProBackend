@@ -1,7 +1,7 @@
 # AiCodeProBackend
 
-Mini marketplace backend for AiCode Pro: serves **skills** today; agents and
-prompts marketplaces mount as siblings under the same prefix later.
+Mini marketplace backend for AiCode Pro: serves **skills**, **prompts** and
+**sub-agents** from plain JSON files under `data/marketplace/`.
 
 Zero runtime dependencies beyond [Fastify](https://fastify.dev).
 
@@ -26,9 +26,14 @@ PORT=9000 npm start
 | GET    | `/categories` | -                              | All categories with computed `skillCount`                |
 | GET    | `/skills`   | `category`, `page`, `pageSize`   | Paginated skill list (summaries, no instruction bodies)  |
 | GET    | `/skills/:id` | -                              | Full skill detail incl. instruction markdown             |
+| GET    | `/prompts`  | `page`, `pageSize`               | Paginated prompt-fragment list                           |
+| GET    | `/prompts/:id` | -                             | Fragment detail: `title` + `body` markdown               |
+| GET    | `/subagents` | `page`, `pageSize`              | Paginated sub-agent list                                 |
+| GET    | `/subagents/:id` | -                           | Full sub-agent definition (prompt, mode, inject, tools)  |
 | GET    | `/api/health` (root) | -                       | Liveness probe                                           |
 
-PageSize clamps to `[1, 100]`, default 20. List responses use one envelope:
+All three list endpoints share the envelope below. PageSize clamps to
+`[1, 100]`, default 20.
 
 ```json
 {
@@ -80,12 +85,32 @@ Every skill is its own file in `data/marketplace/skills/` (any file name;
 - `creator`, `publishedAt`, `version`, `scope`, `requiredTools`: optional,
   defaulted (`scope` defaults to `project`).
 
-The registry scans the folder once at startup. Broken files never crash the
+The registry scans each folder once at startup. Broken files never crash the
 server: the problem is logged as a warning and the entry is skipped. Restart
 to pick up data changes.
 
-## Adding a marketplace later (agents, prompts)
+## Prompts collection
 
-Mirror the skills structure: `src/marketplace/agents/` with its own
-service + routes, registered inside `src/marketplace/index.js`; data in
-`data/marketplace/agents/`.
+`data/marketplace/prompts/`, one JSON per fragment, ids prefixed `20`.
+Summary = base fields (`id`, `name`, `description`, `creator`, `publishedAt`,
+`version`). Detail adds `title` and `body` (markdown). The Android app stores
+prompt fragments as `<NN>-<title>.md` files, content `<!-- description -->`
+line + body; it picks its own 2-digit number, so none is stored here.
+Validation: `body` required, `<= 100000`; `title` optional (defaults to name);
+`description` optional, `<= 500`.
+
+## Sub-agents collection
+
+`data/marketplace/subagents/`, one JSON per definition, ids prefixed `30`.
+Field names mirror the app's agent-definition markdown frontmatter exactly:
+detail = base fields + `prompt` (required), plus all optional:
+
+- `mode`: `build` | `plan` | `ask` (omitted = inherit from session)
+- `reasoningEffort`: `low` | `medium` | `high` | `xhigh`
+- `inject`: array of `base` | `mainRules` | `skills` | `memory` |
+  `projectRules`, or the single sentinel `["none"]`
+- `allowedTools` / `disallowedTools`: string arrays
+- `providerId`, `model`: optional strings
+
+`name` must satisfy the device rules: max 40 chars, no `/ \ : * ? " < > |`
+(the app writes the definition to `agents/<name>.md`).
