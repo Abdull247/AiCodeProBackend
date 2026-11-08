@@ -1,9 +1,11 @@
 # AiCodeProBackend
 
-Mini marketplace backend for AiCode Pro: serves **skills**, **prompts** and
-**sub-agents** from plain JSON files under `data/marketplace/`.
+Backend for AiCode Pro: a JSON-powered **marketplace** (skills, prompts,
+sub-agents) plus the **AICore toolchain registry** that `aic setup` curls.
 
-Zero runtime dependencies beyond [Fastify](https://fastify.dev).
+Marketplace data lives under `data/marketplace/`. Toolchain metadata lives
+under `data/toolchain/`. Large binaries are stored in Cloudflare R2, not in
+this git repo.
 
 ## Run
 
@@ -31,6 +33,48 @@ PORT=9000 npm start
 | GET    | `/subagents` | `page`, `pageSize`              | Paginated sub-agent list                                 |
 | GET    | `/subagents/:id` | -                           | Full sub-agent definition (prompt, mode, inject, tools)  |
 | GET    | `/api/health` (root) | -                       | Liveness probe                                           |
+
+## API (toolchain, prefix `/api/toolchain`)
+
+JSON configs under `data/toolchain/` describe channels, versions and
+components. Artifact bytes go to R2. Until R2 env vars are set, manifests
+still return metadata with empty `url` / `sha256`.
+
+| Method | Path | Query | Description |
+| --- | --- | --- | --- |
+| GET | `/status` | - | R2 flag, channels, component upload state |
+| GET | `/manifest` | `channel`, `arch`, `profile` | What `aic setup android` downloads |
+| GET | `/components` | - | Component summaries |
+| GET | `/components/:id` | - | Full component record (incl. R2 overlay) |
+| PUT | `/upload` | `component`, `arch`, `filename`, `sha256` | Binary upload to R2 |
+
+`arch` is `linux-arm64`, `linux-x64` or `any`. `profile` is `minimal` or `full`.
+
+Set these on Render before uploading:
+
+- `R2_ACCESS_KEY_ID`
+- `R2_SECRET_ACCESS_KEY`
+- `R2_BUCKET_NAME`
+- `R2_ENDPOINT`
+- `R2_PUBLIC_URL`
+- `TOOLCHAIN_UPLOAD_TOKEN`
+
+```
+# Upload android.jar archive after the env vars are in place
+curl -X PUT \
+  "$HOST/api/toolchain/upload?component=android-platform-34&arch=any&filename=android-34.tar.gz" \
+  -H "X-Toolchain-Token: $TOOLCHAIN_UPLOAD_TOKEN" \
+  -H "Content-Type: application/octet-stream" \
+  --data-binary @android-34.tar.gz
+```
+
+`aic setup android` then:
+
+```
+GET /api/toolchain/manifest?channel=stable&arch=linux-arm64&profile=minimal
+```
+
+and downloads each component whose `sha256` is filled in.
 
 All three list endpoints share the envelope below. PageSize clamps to
 `[1, 100]`, default 20.

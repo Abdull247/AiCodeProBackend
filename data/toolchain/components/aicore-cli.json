@@ -1,0 +1,17 @@
+{
+  "id": "aicore-cli",
+  "name": "AICore CLI scripts",
+  "version": "0.1.0",
+  "kind": "archive",
+  "required": false,
+  "installPath": "lib-bundle",
+  "notes": "Optional. AiCode already ships aic via APK assets. Upload a tar.gz of compiler/ if you want remote workspaces to curl it.",
+  "artifacts": {
+    "any": {
+      "objectKey": "toolchain/aicore-cli/0.1.0/any/aicore-cli.tar.gz",
+      "filename": "aicore-cli.tar.gz",
+      "sha256": "",
+      "size": 0
+    }
+  }
+}

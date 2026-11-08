@@ -3,6 +3,7 @@ const path = require("path");
 // Marketplace data lives under data/marketplace. Categories are declared in a
 // single JSON file, while every skill is its own JSON file in the skills folder.
 const dataRoot = path.join(__dirname, "..", "..", "data", "marketplace");
+const toolchainRoot = path.join(__dirname, "..", "..", "data", "toolchain");
 
 module.exports = {
   env: process.env.NODE_ENV || "development",
@@ -50,5 +51,24 @@ module.exports = {
         maxPromptLength: 100000
       }
     }
+  },
+  toolchain: {
+    dataRoot: toolchainRoot,
+    channelsDir: path.join(toolchainRoot, "channels"),
+    versionsDir: path.join(toolchainRoot, "versions"),
+    componentsDir: path.join(toolchainRoot, "components"),
+    defaultChannel: "stable",
+    defaultArch: "linux-arm64",
+    defaultProfile: "minimal",
+    uploadToken: process.env.TOOLCHAIN_UPLOAD_TOKEN || "",
+    maxUploadBytes: Number(process.env.TOOLCHAIN_MAX_UPLOAD_BYTES) || 512 * 1024 * 1024
+  },
+  r2: {
+    accessKeyId: process.env.R2_ACCESS_KEY_ID || "",
+    secretAccessKey: process.env.R2_SECRET_ACCESS_KEY || "",
+    bucket: process.env.R2_BUCKET_NAME || "",
+    endpoint: process.env.R2_ENDPOINT || "",
+    publicUrl: (process.env.R2_PUBLIC_URL || "").replace(/\/+$/, ""),
+    region: process.env.R2_REGION || "auto"
   }
 };

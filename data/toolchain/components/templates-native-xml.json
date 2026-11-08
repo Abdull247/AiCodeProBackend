@@ -1,0 +1,17 @@
+{
+  "id": "templates-native-xml",
+  "name": "native-xml project template",
+  "version": "0.1.0",
+  "kind": "archive",
+  "required": false,
+  "installPath": "templates",
+  "notes": "Optional. AiCode already ships this template next to aic.",
+  "artifacts": {
+    "any": {
+      "objectKey": "toolchain/templates-native-xml/0.1.0/any/native-xml.tar.gz",
+      "filename": "native-xml.tar.gz",
+      "sha256": "",
+      "size": 0
+    }
+  }
+}

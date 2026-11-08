@@ -1,0 +1,27 @@
+{
+  "version": "0.1.0",
+  "compiler": {
+    "version": "0.1.0"
+  },
+  "profiles": {
+    "minimal": [
+      "aicore-cli",
+      "android-platform-34",
+      "build-tools-35",
+      "debug-keystore"
+    ],
+    "full": [
+      "aicore-cli",
+      "android-platform-34",
+      "build-tools-35",
+      "debug-keystore",
+      "templates-native-xml"
+    ]
+  },
+  "components": [
+    "aicore-cli",
+    "android-platform-34",
+    "build-tools-35",
+    "debug-keystore"
+  ]
+}

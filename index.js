@@ -5,9 +5,11 @@ const Fastify = require("fastify");
 const config = require("./src/config");
 const { registerErrorHandler } = require("./src/plugins/errors");
 const marketplacePlugin = require("./src/marketplace");
+const toolchainPlugin = require("./src/toolchain");
 
 const app = Fastify({
-  logger: { level: config.log.level }
+  logger: { level: config.log.level },
+  bodyLimit: config.toolchain.maxUploadBytes
 });
 
 registerErrorHandler(app);
@@ -16,7 +18,7 @@ registerErrorHandler(app);
 app.get("/api/health", async () => ({
   status: "ok",
   service: "aicode-pro-backend",
-  version: "1.0.0",
+  version: "1.1.0",
   time: new Date().toISOString()
 }));
 
@@ -27,13 +29,17 @@ app.get("/", async () => ({
     "GET /api/health",
     "GET /api/marketplace/categories",
     "GET /api/marketplace/skills?category=<id>&page=<n>&pageSize=<n>",
-    "GET /api/marketplace/skills/:id"
+    "GET /api/marketplace/skills/:id",
+    "GET /api/marketplace/prompts",
+    "GET /api/marketplace/subagents",
+    "GET /api/toolchain/status",
+    "GET /api/toolchain/manifest?channel=stable&arch=linux-arm64&profile=minimal",
+    "PUT /api/toolchain/upload?component=<id>&arch=<arch>&filename=<name>"
   ]
 }));
 
-// All marketplace routes hang off one prefix; agents/prompts marketplaces will
-// become siblings later (/api/marketplace/agents, /api/marketplace/prompts).
 app.register(marketplacePlugin, { prefix: "/api/marketplace" });
+app.register(toolchainPlugin, { prefix: "/api/toolchain" });
 
 async function start() {
   try {

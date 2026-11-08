@@ -36,7 +36,9 @@ function registerErrorHandler(app) {
             : "BAD_REQUEST";
 
     const message =
-      statusCode >= 500 ? "Internal server error" : String(error.message || "Bad request");
+      error instanceof ApiError || statusCode < 500
+        ? String(error.message || "Bad request")
+        : "Internal server error";
 
     reply.code(statusCode).send(errorPayload(code, message));
   });

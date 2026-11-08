@@ -1,0 +1,23 @@
+{
+  "id": "build-tools-35",
+  "name": "Android build-tools 35 (aapt2 d8 zipalign apksigner)",
+  "version": "35.0.2",
+  "kind": "archive",
+  "required": true,
+  "installPath": "sdk/build-tools",
+  "notes": "Upload a per-arch zip/tar of aapt2, d8, zipalign, apksigner. ARM64 should use lzhiyong static builds.",
+  "artifacts": {
+    "linux-arm64": {
+      "objectKey": "toolchain/build-tools-35/35.0.2/linux-arm64/build-tools-35-linux-arm64.tar.gz",
+      "filename": "build-tools-35-linux-arm64.tar.gz",
+      "sha256": "",
+      "size": 0
+    },
+    "linux-x64": {
+      "objectKey": "toolchain/build-tools-35/35.0.2/linux-x64/build-tools-35-linux-x64.tar.gz",
+      "filename": "build-tools-35-linux-x64.tar.gz",
+      "sha256": "",
+      "size": 0
+    }
+  }
+}

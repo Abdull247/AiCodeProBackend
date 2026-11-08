@@ -1,0 +1,17 @@
+{
+  "id": "android-platform-34",
+  "name": "Android platform 34 (android.jar)",
+  "version": "34",
+  "kind": "archive",
+  "required": true,
+  "installPath": "sdk/platforms",
+  "notes": "Upload a tar.gz whose top folder is android-34/ containing android.jar.",
+  "artifacts": {
+    "any": {
+      "objectKey": "toolchain/android-platform-34/34/any/android-34.tar.gz",
+      "filename": "android-34.tar.gz",
+      "sha256": "",
+      "size": 0
+    }
+  }
+}

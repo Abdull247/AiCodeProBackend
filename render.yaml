@@ -15,4 +15,16 @@ services:
         value: "22"
       - key: LOG_LEVEL
         value: info
+      - key: R2_ACCESS_KEY_ID
+        sync: false
+      - key: R2_SECRET_ACCESS_KEY
+        sync: false
+      - key: R2_BUCKET_NAME
+        sync: false
+      - key: R2_ENDPOINT
+        sync: false
+      - key: R2_PUBLIC_URL
+        sync: false
+      - key: TOOLCHAIN_UPLOAD_TOKEN
+        sync: false
     autoDeploy: true
