@@ -15,6 +15,14 @@ services:
         value: "22"
       - key: LOG_LEVEL
         value: info
+      - key: DATABASE_URL
+        sync: false
+      - key: DATABASE_SSL
+        value: "false"
+      - key: CONNECTOR_SESSION_STORAGE
+        value: db
+      - key: FIREBASE_PROJECT_ID
+        sync: false
       - key: R2_ACCESS_KEY_ID
         sync: false
       - key: R2_SECRET_ACCESS_KEY

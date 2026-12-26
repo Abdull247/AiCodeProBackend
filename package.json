@@ -1,15 +1,19 @@
 {
   "name": "aicode-pro-backend",
   "version": "1.1.0",
-  "description": "AiCode Pro backend: marketplace plus AICore toolchain registry and R2 uploads",
+  "description": "AiCode Pro backend: marketplace, AICore toolchain registry and R2 uploads, plus connectors (WhatsApp via Baileys) backed by Postgres",
   "main": "index.js",
   "scripts": {
-    "start": "node index.js"
+    "start": "node index.js",
+    "migrate": "node scripts/migrate.js"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=20"
   },
   "dependencies": {
-    "fastify": "^4.28.1"
+    "@whiskeysockets/baileys": "^7.3.1",
+    "fastify": "^4.28.1",
+    "pg": "^8.23.1",
+    "pino": "^9.14.0"
   }
 }

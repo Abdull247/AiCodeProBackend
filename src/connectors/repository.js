@@ -1,0 +1,345 @@
+// SQL data access for connectors. All row <-> API field mapping lives here so
+// the services work with camelCase objects only.
+
+const { ApiError } = require("../plugins/errors");
+
+const UUID_COLUMNS = new Set(["user_id", "device_id"]);
+
+const LINK_UPDATE_COLUMNS = {
+  status: "status",
+  phoneNumber: "phone_number",
+  jid: "jid",
+  lastError: "last_error",
+  linkedAt: "linked_at",
+  metadata: "metadata"
+};
+
+const LINK_SELECT = `
+  SELECT l.*, d.fid AS device_fid, d.name AS device_name, d.platform AS device_platform
+  FROM connector_links l
+  JOIN devices d ON d.id = l.device_id
+`;
+
+function mapUser(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    handle: row.handle,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at
+  };
+}
+
+function mapIdentity(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    userId: row.user_id,
+    authMode: row.auth_mode,
+    label: row.label,
+    createdAt: row.created_at,
+    lastUsedAt: row.last_used_at
+  };
+}
+
+function mapDevice(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    userId: row.user_id,
+    fid: row.fid,
+    name: row.name,
+    platform: row.platform,
+    createdAt: row.created_at,
+    lastSeenAt: row.last_seen_at
+  };
+}
+
+function publicDevice(device) {
+  if (!device) return null;
+  return {
+    id: device.id,
+    fid: device.fid,
+    name: device.name,
+    platform: device.platform
+  };
+}
+
+function mapLink(row) {
+  if (!row) return null;
+  const link = {
+    id: row.id,
+    userId: row.user_id,
+    deviceId: row.device_id,
+    provider: row.provider,
+    status: row.status,
+    sessionStorage: row.session_storage,
+    phoneNumber: row.phone_number,
+    jid: row.jid,
+    lastError: row.last_error,
+    metadata: row.metadata || {},
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    linkedAt: row.linked_at
+  };
+  if (row.device_fid !== undefined) {
+    link.device = {
+      id: row.device_id,
+      fid: row.device_fid,
+      name: row.device_name,
+      platform: row.device_platform
+    };
+  }
+  return link;
+}
+
+function translateUniqueViolation(err, byConstraint) {
+  if (!err || err.code !== "23505") return null;
+  const mapped = byConstraint[err.constraint];
+  if (!mapped) return new ApiError(409, "CONFLICT", "resource already exists");
+  return new ApiError(409, mapped.code, mapped.message);
+}
+
+class ConnectorRepository {
+  constructor(db) {
+    this.db = db;
+  }
+
+  // ---- users -------------------------------------------------------------
+
+  async createUser(handle = null) {
+    try {
+      const { rows } = await this.db.query(
+        "INSERT INTO users (handle) VALUES ($1) RETURNING *",
+        [handle]
+      );
+      return mapUser(rows[0]);
+    } catch (err) {
+      const mapped = translateUniqueViolation(err, {
+        users_handle_key: { code: "HANDLE_TAKEN", message: "this handle is already in use" }
+      });
+      if (mapped) throw mapped;
+      throw err;
+    }
+  }
+
+  async getUser(id) {
+    const { rows } = await this.db.query("SELECT * FROM users WHERE id = $1", [id]);
+    return mapUser(rows[0]);
+  }
+
+  // ---- identities (auth modes/accounts) ----------------------------------
+
+  async findIdentity(authMode, subject) {
+    const { rows } = await this.db.query(
+      "SELECT * FROM user_identities WHERE auth_mode = $1 AND subject = $2",
+      [authMode, subject]
+    );
+    return mapIdentity(rows[0]);
+  }
+
+  async createIdentity({ userId, authMode, subject, label = null }) {
+    try {
+      const { rows } = await this.db.query(
+        `INSERT INTO user_identities (user_id, auth_mode, subject, label)
+         VALUES ($1, $2, $3, $4) RETURNING *`,
+        [userId, authMode, subject, label]
+      );
+      return mapIdentity(rows[0]);
+    } catch (err) {
+      const mapped = translateUniqueViolation(err, {
+        user_identities_auth_mode_subject_key: {
+          code: "IDENTITY_EXISTS",
+          message: "this account/auth mode is already registered"
+        }
+      });
+      if (mapped) throw mapped;
+      throw err;
+    }
+  }
+
+  async touchIdentity(id) {
+    await this.db.query("UPDATE user_identities SET last_used_at = now() WHERE id = $1", [id]);
+  }
+
+  async listIdentities(userId) {
+    const { rows } = await this.db.query(
+      "SELECT * FROM user_identities WHERE user_id = $1 ORDER BY created_at ASC",
+      [userId]
+    );
+    return rows.map(mapIdentity);
+  }
+
+  // ---- devices (Firebase installation IDs) -------------------------------
+
+  async findDeviceByFid(fid) {
+    const { rows } = await this.db.query("SELECT * FROM devices WHERE fid = $1", [fid]);
+    return mapDevice(rows[0]);
+  }
+
+  async getDeviceForUser(userId, fid) {
+    const { rows } = await this.db.query(
+      "SELECT * FROM devices WHERE user_id = $1 AND fid = $2",
+      [userId, fid]
+    );
+    return mapDevice(rows[0]);
+  }
+
+  async createDevice({ userId, fid, platform = null, name = null }) {
+    try {
+      const { rows } = await this.db.query(
+        `INSERT INTO devices (user_id, fid, platform, name)
+         VALUES ($1, $2, $3, $4) RETURNING *`,
+        [userId, fid, platform, name]
+      );
+      return mapDevice(rows[0]);
+    } catch (err) {
+      const mapped = translateUniqueViolation(err, {
+        devices_fid_key: { code: "DEVICE_TAKEN", message: "this Firebase installation ID is already registered" }
+      });
+      if (mapped) throw mapped;
+      throw err;
+    }
+  }
+
+  async touchDevice(id) {
+    await this.db.query("UPDATE devices SET last_seen_at = now() WHERE id = $1", [id]);
+  }
+
+  async listDevices(userId) {
+    const { rows } = await this.db.query(
+      "SELECT * FROM devices WHERE user_id = $1 ORDER BY created_at ASC",
+      [userId]
+    );
+    return rows.map(mapDevice);
+  }
+
+  // ---- connector links ---------------------------------------------------
+
+  async createLink({ userId, deviceId, provider, sessionStorage }) {
+    const { rows } = await this.db.query(
+      `INSERT INTO connector_links (user_id, device_id, provider, session_storage)
+       VALUES ($1, $2, $3, $4) RETURNING id`,
+      [userId, deviceId, provider, sessionStorage]
+    );
+    return this.getLink(rows[0].id);
+  }
+
+  async getLink(id) {
+    const { rows } = await this.db.query(`${LINK_SELECT} WHERE l.id = $1`, [id]);
+    return mapLink(rows[0]);
+  }
+
+  async listLinks(userId, { deviceFid = null } = {}) {
+    const params = [userId];
+    let sql = `${LINK_SELECT} WHERE l.user_id = $1`;
+    if (deviceFid) {
+      params.push(deviceFid);
+      sql += ` AND d.fid = $${params.length}`;
+    }
+    sql += " ORDER BY l.created_at DESC";
+    const { rows } = await this.db.query(sql, params);
+    return rows.map(mapLink);
+  }
+
+  async listRestorableLinks() {
+    const { rows } = await this.db.query(
+      `SELECT id, user_id, device_id, provider, status, session_storage
+       FROM connector_links
+       WHERE status IN ('linked', 'disconnected')
+       ORDER BY created_at ASC`
+    );
+    return rows.map((row) => ({
+      id: row.id,
+      userId: row.user_id,
+      deviceId: row.device_id,
+      provider: row.provider,
+      status: row.status,
+      sessionStorage: row.session_storage
+    }));
+  }
+
+  async updateLink(id, fields) {
+    const sets = [];
+    const params = [id];
+    for (const [key, value] of Object.entries(fields)) {
+      const column = LINK_UPDATE_COLUMNS[key];
+      if (!column) continue;
+      params.push(value);
+      sets.push(key === "metadata" ? `${column} = $${params.length}::jsonb` : `${column} = $${params.length}`);
+    }
+    if (sets.length === 0) return this.getLink(id);
+    sets.push("updated_at = now()");
+    await this.db.query(
+      `UPDATE connector_links SET ${sets.join(", ")} WHERE id = $1`,
+      params
+    );
+    return this.getLink(id);
+  }
+
+  async deleteLink(id) {
+    await this.db.query("DELETE FROM connector_links WHERE id = $1", [id]);
+  }
+
+  // ---- database-backed Baileys auth state --------------------------------
+  // key_type/key_id mirror Baileys' key store: ("creds","creds") plus
+  // ("<signal type>", "<id>") rows. Values are jsonb already processed through
+  // BufferJSON, so they are stored as plain JSON objects.
+
+  async sessionRead(linkId, keyType, keyId) {
+    const { rows } = await this.db.query(
+      "SELECT value FROM connector_sessions WHERE link_id = $1 AND key_type = $2 AND key_id = $3",
+      [linkId, keyType, keyId]
+    );
+    return rows[0] ? rows[0].value : null;
+  }
+
+  async sessionReadMany(linkId, keyType, keyIds) {
+    if (!keyIds || keyIds.length === 0) return {};
+    const { rows } = await this.db.query(
+      `SELECT key_id, value FROM connector_sessions
+       WHERE link_id = $1 AND key_type = $2 AND key_id = ANY($3::text[])`,
+      [linkId, keyType, keyIds]
+    );
+    const out = {};
+    for (const row of rows) out[row.key_id] = row.value;
+    return out;
+  }
+
+  // Every upsert/delete of one keys.set() call happens in one transaction.
+  async sessionWrite(linkId, rows) {
+    if (!rows || rows.length === 0) return;
+    await this.db.withTransaction(async (tx) => {
+      for (const row of rows) {
+        if (row.value === null || row.value === undefined) {
+          await tx.query(
+            "DELETE FROM connector_sessions WHERE link_id = $1 AND key_type = $2 AND key_id = $3",
+            [linkId, row.type, row.id]
+          );
+        } else {
+          await tx.query(
+            `INSERT INTO connector_sessions (link_id, key_type, key_id, value, updated_at)
+             VALUES ($1, $2, $3, $4::jsonb, now())
+             ON CONFLICT (link_id, key_type, key_id)
+             DO UPDATE SET value = EXCLUDED.value, updated_at = now()`,
+            [linkId, row.type, row.id, JSON.stringify(row.value)]
+          );
+        }
+      }
+    });
+  }
+
+  async sessionListIds(linkId, keyType) {
+    const { rows } = await this.db.query(
+      "SELECT key_id FROM connector_sessions WHERE link_id = $1 AND key_type = $2",
+      [linkId, keyType]
+    );
+    return rows.map((row) => row.key_id);
+  }
+
+  async sessionClear(linkId) {
+    await this.db.query("DELETE FROM connector_sessions WHERE link_id = $1", [linkId]);
+  }
+}
+
+module.exports = { ConnectorRepository, publicDevice, UUID_COLUMNS };

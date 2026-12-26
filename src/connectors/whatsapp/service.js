@@ -1,0 +1,170 @@
+// WhatsApp link lifecycle: create (link), connect, status, list, disconnect and
+// delete. A link belongs to one user and one device (Firebase installation ID)
+// and stores its Baileys session on disk or in Postgres (sessionStorage).
+
+const { ApiError } = require("../../plugins/errors");
+const { normalizeFid, ensureUuid, asObject, truncate } = require("../validate");
+
+const STORAGE_MODES = ["disk", "db"];
+
+class WhatsAppService {
+  constructor({ repo, manager, config, logger }) {
+    this.repo = repo;
+    this.manager = manager;
+    this.config = config;
+    this.logger = logger;
+    this.defaultSessionStorage = config.connectors.whatsapp.defaultSessionStorage;
+  }
+
+  resolveSessionStorage(value) {
+    if (value === undefined || value === null || value === "") {
+      return this.defaultSessionStorage;
+    }
+    const mode = String(value).trim().toLowerCase();
+    if (!STORAGE_MODES.includes(mode)) {
+      throw new ApiError(400, "INVALID_SESSION_STORAGE", 'sessionStorage must be "disk" or "db"');
+    }
+    return mode;
+  }
+
+  async resolveDevice(auth, deviceFid) {
+    const fid = deviceFid ? normalizeFid(deviceFid, "deviceFid") : auth.device && auth.device.fid;
+    if (!fid) {
+      throw new ApiError(
+        400,
+        "DEVICE_REQUIRED",
+        "provide deviceFid in the body, or authenticate with the x-firebase-fid header"
+      );
+    }
+    const device = await this.repo.getDeviceForUser(auth.user.id, fid);
+    if (!device) {
+      throw new ApiError(404, "DEVICE_NOT_FOUND", "this device is not attached to the current user");
+    }
+    return device;
+  }
+
+  async getOwnedLink(auth, rawId) {
+    const id = ensureUuid(rawId, { code: "INVALID_LINK_ID", message: "link id must be a UUID" });
+    const link = await this.repo.getLink(id);
+    if (!link || link.userId !== auth.user.id) {
+      throw new ApiError(404, "LINK_NOT_FOUND", "this WhatsApp link does not exist");
+    }
+    return link;
+  }
+
+  serialize(link, { includeQr = true } = {}) {
+    const snap = this.manager.snapshot(link.id);
+    const qr = includeQr && link.status !== "linked" ? snap.qr : null;
+    return {
+      id: link.id,
+      provider: link.provider,
+      status: link.status,
+      sessionStorage: link.sessionStorage,
+      device: link.device || null,
+      phoneNumber: link.phoneNumber,
+      jid: link.jid,
+      lastError: link.lastError,
+      qr,
+      qrUpdatedAt: qr ? snap.qrUpdatedAt : null,
+      loginFailure: snap.loginFailure,
+      connected: snap.connected,
+      active: snap.active,
+      createdAt: link.createdAt,
+      updatedAt: link.updatedAt,
+      linkedAt: link.linkedAt
+    };
+  }
+
+  async list(auth, query) {
+    const q = query || {};
+    const deviceFid = q.deviceFid ? normalizeFid(q.deviceFid, "deviceFid") : null;
+    const links = await this.repo.listLinks(auth.user.id, { deviceFid });
+    return { links: links.map((link) => this.serialize(link, { includeQr: false })) };
+  }
+
+  // POST /whatsapp/links: create the link and start pairing (QR code).
+  async create(auth, body) {
+    const input = asObject(body);
+    const device = await this.resolveDevice(auth, input.deviceFid);
+    const sessionStorage = this.resolveSessionStorage(input.sessionStorage);
+
+    const link = await this.repo.createLink({
+      userId: auth.user.id,
+      deviceId: device.id,
+      provider: "whatsapp",
+      sessionStorage
+    });
+
+    await this.startSafely(link, { wait: true });
+    const fresh = await this.repo.getLink(link.id);
+    return this.serialize(fresh);
+  }
+
+  async get(auth, rawId) {
+    const link = await this.getOwnedLink(auth, rawId);
+    return this.serialize(link);
+  }
+
+  // POST /whatsapp/links/:id/connect: start or restart the socket for a link.
+  async connect(auth, rawId) {
+    const link = await this.getOwnedLink(auth, rawId);
+    if (link.status === "linked" && this.manager.isActive(link.id)) {
+      return this.serialize(link);
+    }
+    await this.startSafely(link, { wait: true });
+    const fresh = await this.repo.getLink(link.id);
+    return this.serialize(fresh);
+  }
+
+  // POST /whatsapp/links/:id/disconnect: close the socket but keep the session
+  // so a later connect() can resume without a new QR code.
+  async disconnect(auth, rawId) {
+    const link = await this.getOwnedLink(auth, rawId);
+    await this.manager.stop(link.id, { logout: false });
+    if (link.status !== "logged_out") {
+      await this.repo.updateLink(link.id, { status: "disconnected", lastError: null });
+    }
+    const fresh = await this.repo.getLink(link.id);
+    return this.serialize(fresh);
+  }
+
+  // DELETE /whatsapp/links/:id: unlink the WhatsApp device (when connected),
+  // wipe the session, and remove the link row.
+  async remove(auth, rawId) {
+    const link = await this.getOwnedLink(auth, rawId);
+    await this.manager.stop(link.id, { logout: link.status === "linked" });
+    try {
+      await this.manager.clearAuthState(link);
+    } catch (err) {
+      this.logger.warn({ linkId: link.id, err: err.message }, "whatsapp session cleanup failed");
+    }
+    await this.repo.deleteLink(link.id);
+    return { ok: true, id: link.id };
+  }
+
+  // Re-open saved sessions at startup (linked and disconnected links).
+  async restore() {
+    const links = await this.repo.listRestorableLinks();
+    if (links.length > 0) {
+      this.logger.info({ links: links.length }, "whatsapp sessions restoring");
+    }
+    for (const link of links) {
+      this.manager.start(link).catch((err) => {
+        this.logger.warn({ linkId: link.id, err: err.message }, "whatsapp session restore failed");
+      });
+    }
+  }
+
+  async startSafely(link, options) {
+    try {
+      await this.manager.start(link, options);
+    } catch (err) {
+      this.logger.warn({ linkId: link.id, err: err.message }, "whatsapp socket start failed");
+      await this.repo
+        .updateLink(link.id, { status: "disconnected", lastError: truncate(err.message) })
+        .catch(() => {});
+    }
+  }
+}
+
+module.exports = { WhatsAppService };

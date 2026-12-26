@@ -6,6 +6,7 @@ const config = require("./src/config");
 const { registerErrorHandler } = require("./src/plugins/errors");
 const marketplacePlugin = require("./src/marketplace");
 const toolchainPlugin = require("./src/toolchain");
+const connectorsPlugin = require("./src/connectors");
 
 const app = Fastify({
   logger: { level: config.log.level },
@@ -34,12 +35,24 @@ app.get("/", async () => ({
     "GET /api/marketplace/subagents",
     "GET /api/toolchain/status",
     "GET /api/toolchain/manifest?channel=stable&arch=linux-arm64&profile=minimal",
-    "PUT /api/toolchain/upload?component=<id>&arch=<arch>&filename=<name>"
+    "PUT /api/toolchain/upload?component=<id>&arch=<arch>&filename=<name>",
+    "GET /api/connectors/providers",
+    "POST /api/connectors/users",
+    "GET /api/connectors/users/me",
+    "POST /api/connectors/users/me/devices",
+    "POST /api/connectors/users/me/api-keys",
+    "GET /api/connectors/whatsapp/links?deviceFid=<fid>",
+    "POST /api/connectors/whatsapp/links",
+    "GET /api/connectors/whatsapp/links/:id",
+    "POST /api/connectors/whatsapp/links/:id/connect",
+    "POST /api/connectors/whatsapp/links/:id/disconnect",
+    "DELETE /api/connectors/whatsapp/links/:id"
   ]
 }));
 
 app.register(marketplacePlugin, { prefix: "/api/marketplace" });
 app.register(toolchainPlugin, { prefix: "/api/toolchain" });
+app.register(connectorsPlugin, { prefix: "/api/connectors" });
 
 async function start() {
   try {

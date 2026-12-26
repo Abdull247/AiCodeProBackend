@@ -1,11 +1,13 @@
 # AiCodeProBackend
 
 Backend for AiCode Pro: a JSON-powered **marketplace** (skills, prompts,
-sub-agents) plus the **AICore toolchain registry** that `aic setup` curls.
+sub-agents), the **AICore toolchain registry** that `aic setup` curls, and
+**connectors** (WhatsApp via Baileys) backed by Postgres.
 
 Marketplace data lives under `data/marketplace/`. Toolchain metadata lives
 under `data/toolchain/`. Large binaries are stored in Cloudflare R2, not in
-this git repo.
+this git repo. Connector data (users, devices, links, optional DB sessions)
+lives in Postgres; see [Connectors](#connectors-prefix-apiconnectors).
 
 ## Run
 
@@ -158,3 +160,114 @@ detail = base fields + `prompt` (required), plus all optional:
 
 `name` must satisfy the device rules: max 40 chars, no `/ \ : * ? " < > |`
 (the app writes the definition to `agents/<name>.md`).
+
+## Connectors (prefix `/api/connectors`)
+
+Connectors link a user's own accounts (WhatsApp first) to the agent. Every
+link belongs to a **user** and a **device** (the mobile app's Firebase
+Installation ID, `FID`), so the app knows which phone started the link.
+
+Connector data is stored in Postgres. SQL migrations live in `migrations/`
+and are applied automatically at startup (`DB_AUTO_MIGRATE=true` by default).
+You can also run them by hand with `npm run migrate` (needs `DATABASE_URL`).
+If `DATABASE_URL` is not set, the marketplace and toolchain still work and
+connector data routes answer `503 DATABASE_NOT_CONFIGURED`.
+
+### Environment
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `DATABASE_URL` | - | Postgres connection URL (required for connectors) |
+| `DATABASE_SSL` | `false` | Set `true` for hosts that need SSL to Postgres (e.g. external Render URL) |
+| `DB_AUTO_MIGRATE` | `true` | Apply pending migrations in `migrations/` at startup |
+| `CONNECTOR_SESSION_STORAGE` | `db` when `DATABASE_URL` is set, else `disk` | Default Baileys session storage |
+| `CONNECTOR_SESSIONS_DIR` | `data/connectors/sessions` | Folder for `disk` session storage |
+| `CONNECTOR_QR_WAIT_MS` | `10000` | How long link/connect waits for the first QR code or login |
+| `CONNECTOR_RESTORE_SESSIONS` | `true` | Re-open saved `linked`/`disconnected` links at startup |
+| `FIREBASE_PROJECT_ID` | - | Enables Firebase ID token auth (authMode `firebase`) |
+
+### Users, auth modes and devices
+
+`POST /users` creates a user and attaches its first auth mode. Later requests
+authenticate with one of:
+
+| Header | Auth mode | How it resolves |
+| --- | --- | --- |
+| `x-api-key: aic_...` | `api_key` | `user_identities` row (`auth_mode='api_key'`, subject = sha256 of the key) |
+| `x-firebase-fid: <FID>` | `device` | `devices` row registered to a user |
+| `Authorization: Bearer <Firebase ID token>` | `firebase` | RS256 token verified against Google's keys, subject = Firebase uid (needs `FIREBASE_PROJECT_ID`) |
+
+API keys are shown once at creation and stored only as a sha256 hash. A
+Firebase installation ID (FID) identifies a device; it is not a secret, so use
+`api_key` or a verified Firebase token when you need real protection. The
+first authenticated `firebase` request creates the user automatically.
+
+### Endpoints
+
+| Method | Path | Description |
+| --- | --- | --- |
+| GET | `/providers` | Connector catalog (WhatsApp available, storage modes) |
+| POST | `/users` | Register a user: body `{ authMode: "api_key" \| "device" \| "firebase", handle?, firebaseFid?, deviceName?, platform?, label? }` |
+| GET | `/users/me` | Current user, auth modes/identities and devices |
+| POST | `/users/me/devices` | Attach a device: body `{ firebaseFid, name?, platform? }` |
+| POST | `/users/me/api-keys` | Create another API key: body `{ label? }` |
+| GET | `/whatsapp/links` | List the user's links (optional `?deviceFid=`) |
+| POST | `/whatsapp/links` | Create and connect a link: body `{ deviceFid?, sessionStorage?: "disk" \| "db" }`; returns the link with `qr` |
+| GET | `/whatsapp/links/:id` | Link detail; `qr` is filled while pairing |
+| POST | `/whatsapp/links/:id/connect` | Start/reconnect the socket (new QR when no valid session) |
+| POST | `/whatsapp/links/:id/disconnect` | Close the socket, keep the session for a later connect |
+| DELETE | `/whatsapp/links/:id` | Unlink the WhatsApp device, wipe the session, delete the link |
+
+`deviceFid` is required unless you authenticate with `x-firebase-fid` (then
+that device is used). The link `status` is one of `pending` (waiting for QR
+scan), `linked`, `disconnected` (socket closed, session kept) or `logged_out`
+(WhatsApp removed the device; session was wiped). `qr` is the Baileys QR
+string to render in the app; it changes every ~20 seconds, so poll
+`GET /whatsapp/links/:id` while `status` is `pending`.
+
+### Baileys session storage modes
+
+Each link stores its Baileys auth state in one of two places
+(`sessionStorage`, chosen at link creation):
+
+- `disk` - normal Baileys JSON files in
+  `data/connectors/sessions/<linkId>/` (one file per credential/key, via
+  `useMultiFileAuthState`). Good for local runs; lost on redeploy where the
+  disk is ephemeral. `data/connectors/` is git-ignored.
+- `db` - one row per credential/key in the `connector_sessions` table
+  (`link_id`, `key_type`, `key_id`, `value jsonb`). `creds.update` and every
+  `keys.set()` are persisted to Postgres (each `keys.set()` in one
+transaction), so sessions survive restarts and redeploys on hosts with
+  ephemeral disks such as Render free tier. Recommended on Render.
+
+At startup, links in `linked` or `disconnected` state are re-opened with their
+saved session, so a linked WhatsApp account comes back without a new QR code.
+
+### Example flow
+
+```bash
+HOST=http://localhost:8787
+
+# 1. Register a user with an API key (store the returned apiKey)
+curl -s -X POST "$HOST/api/connectors/users" \
+  -H "Content-Type: application/json" \
+  -d '{"authMode":"api_key","handle":"alice"}'
+
+# 2. Attach the phone's Firebase installation ID
+curl -s -X POST "$HOST/api/connectors/users/me/devices" \
+  -H "Content-Type: application/json" \
+  -H "x-api-key: $AI_API_KEY" \
+  -d '{"firebaseFid":"fAbCdEfGhIjKl","name":"Alice Pixel","platform":"android"}'
+
+# 3. Link WhatsApp and get a QR code (default storage: db)
+curl -s -X POST "$HOST/api/connectors/whatsapp/links" \
+  -H "Content-Type: application/json" \
+  -H "x-api-key: $AI_API_KEY" \
+  -d '{"deviceFid":"fAbCdEfGhIjKl","sessionStorage":"db"}'
+
+# 4. Poll until linked
+curl -s "$HOST/api/connectors/whatsapp/links/$LINK_ID" -H "x-api-key: $AI_API_KEY"
+```
+
+The Android app can also use `x-firebase-fid` instead of `x-api-key` for
+every step after the device is registered.

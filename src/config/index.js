@@ -1,9 +1,30 @@
 const path = require("path");
 
+function envFlag(name, fallback) {
+  const raw = process.env[name];
+  if (raw === undefined || raw === "") return fallback;
+  return !["0", "false", "no", "off"].includes(String(raw).trim().toLowerCase());
+}
+
 // Marketplace data lives under data/marketplace. Categories are declared in a
 // single JSON file, while every skill is its own JSON file in the skills folder.
 const dataRoot = path.join(__dirname, "..", "..", "data", "marketplace");
 const toolchainRoot = path.join(__dirname, "..", "..", "data", "toolchain");
+
+const databaseUrl = process.env.DATABASE_URL || "";
+
+// Session storage for WhatsApp (Baileys) sessions: "disk" keeps the normal
+// JSON files in a folder, "db" keeps every key in the connector_sessions table
+// (survives restarts on hosts with ephemeral disks such as Render free tier).
+// Default to "db" when a database is configured, "disk" otherwise.
+const requestedStorage = String(process.env.CONNECTOR_SESSION_STORAGE || "")
+  .trim()
+  .toLowerCase();
+const defaultSessionStorage = ["disk", "db"].includes(requestedStorage)
+  ? requestedStorage
+  : databaseUrl
+    ? "db"
+    : "disk";
 
 module.exports = {
   env: process.env.NODE_ENV || "development",
@@ -11,6 +32,31 @@ module.exports = {
   port: Number(process.env.PORT) || 8787,
   log: {
     level: process.env.LOG_LEVEL || "info"
+  },
+  database: {
+    url: databaseUrl,
+    migrationsDir: path.join(__dirname, "..", "..", "migrations"),
+    // Apply pending SQL migrations when the server starts (disabled for the
+    // standalone `npm run migrate` path only if you set DB_AUTO_MIGRATE=false).
+    autoMigrate: envFlag("DB_AUTO_MIGRATE", true),
+    ssl: envFlag("DATABASE_SSL", false) ? { rejectUnauthorized: false } : undefined
+  },
+  connectors: {
+    firebase: {
+      // Needed only for Bearer Firebase ID token auth (authMode "firebase").
+      projectId: process.env.FIREBASE_PROJECT_ID || ""
+    },
+    whatsapp: {
+      // Folder holding one JSON auth folder per link (sessionStorage "disk").
+      sessionsDir:
+        process.env.CONNECTOR_SESSIONS_DIR ||
+        path.join(__dirname, "..", "..", "data", "connectors", "sessions"),
+      defaultSessionStorage,
+      // How long a link/connect request waits for the first QR code or login.
+      qrWaitMs: Number(process.env.CONNECTOR_QR_WAIT_MS) || 10000,
+      // Re-open saved sessions (linked/disconnected links) at startup.
+      restoreOnStart: envFlag("CONNECTOR_RESTORE_SESSIONS", true)
+    }
   },
   marketplace: {
     dataRoot,

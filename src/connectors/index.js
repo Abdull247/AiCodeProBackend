@@ -1,0 +1,74 @@
+// Connectors plugin: users with their auth modes/devices, and provider links
+// (WhatsApp first) whose Baileys sessions live on disk or in Postgres.
+//
+// Postgres is required for connector data. Without DATABASE_URL the rest of the
+// backend (marketplace, toolchain) still works and connector data routes return
+// 503 DATABASE_NOT_CONFIGURED.
+
+const config = require("../config");
+const { createDatabase } = require("../db");
+const { runMigrations } = require("../db/migrate");
+const { ConnectorRepository } = require("./repository");
+const { UsersService } = require("./users/service");
+const { WhatsAppManager } = require("./whatsapp/manager");
+const { WhatsAppService } = require("./whatsapp/service");
+const connectorRoutes = require("./routes");
+
+async function connectorsPlugin(app) {
+  const logger = app.log;
+  const db = createDatabase(config.database, logger);
+  let migrationsFailed = false;
+
+  if (!db.enabled) {
+    logger.warn("connectors: DATABASE_URL is not set; connector data routes will answer 503");
+  } else if (config.database.autoMigrate) {
+    try {
+      const result = await runMigrations(db, config.database.migrationsDir, logger);
+      if (result.applied.length > 0) {
+        logger.info({ applied: result.applied }, "connector migrations applied");
+      }
+    } catch (err) {
+      migrationsFailed = true;
+      logger.error(
+        { err: { message: err.message } },
+        "connector migrations failed; run `npm run migrate` and check DATABASE_URL"
+      );
+    }
+  }
+
+  const repo = new ConnectorRepository(db);
+  const users = new UsersService({ repo, config });
+  const manager = new WhatsAppManager({ repo, config, logger });
+  const whatsapp = new WhatsAppService({ repo, manager, config, logger });
+
+  app.decorate("connectors", { db, repo, users, whatsapp, manager });
+
+  app.addHook("onReady", async () => {
+    if (!db.enabled || migrationsFailed || !config.connectors.whatsapp.restoreOnStart) return;
+    whatsapp.restore().catch((err) => {
+      logger.warn({ err: { message: err.message } }, "whatsapp session restore failed");
+    });
+  });
+
+  app.addHook("onClose", async () => {
+    try {
+      await manager.stopAll();
+    } catch (err) {
+      logger.warn({ err: { message: err.message } }, "whatsapp shutdown failed");
+    }
+    try {
+      await db.close();
+    } catch {
+      // pool already closed
+    }
+  });
+
+  await app.register(connectorRoutes, {
+    users,
+    whatsapp,
+    config,
+    dbEnabled: db.enabled
+  });
+}
+
+module.exports = connectorsPlugin;
