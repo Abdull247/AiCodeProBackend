@@ -19,6 +19,16 @@ npm start
 Defaults to `0.0.0.0:8787`. Override with `HOST` / `PORT` env vars,
 or `LOG_LEVEL` for logging (`error`, `warn`, `info`, `debug`).
 
+Environment variables come from the real environment and from a `.env` file
+in the project root if one exists (see `.env.example`). Copy it first:
+
+```bash
+cp .env.example .env   # then fill in values, e.g. DATABASE_URL
+```
+
+`.env` is git-ignored, so secrets are never committed. Real environment
+variables (such as Render dashboard values) override `.env`.
+
 ```bash
 PORT=9000 npm start
 ```
@@ -167,7 +177,9 @@ Connectors link a user's own accounts (WhatsApp first) to the agent. Every
 link belongs to a **user** and a **device** (the mobile app's Firebase
 Installation ID, `FID`), so the app knows which phone started the link.
 
-Connector data is stored in Postgres. SQL migrations live in `migrations/`
+Connector data is stored in Postgres. Put the connection URL in `DATABASE_URL`
+(in `.env` for local runs, or in the Render dashboard env vars). SQL
+migrations live in `migrations/`
 and are applied automatically at startup (`DB_AUTO_MIGRATE=true` by default).
 You can also run them by hand with `npm run migrate` (needs `DATABASE_URL`).
 If `DATABASE_URL` is not set, the marketplace and toolchain still work and

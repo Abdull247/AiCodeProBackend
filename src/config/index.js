@@ -1,3 +1,4 @@
+require("./load-env");
 const path = require("path");
 
 function envFlag(name, fallback) {
