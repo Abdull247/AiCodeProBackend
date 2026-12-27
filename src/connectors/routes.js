@@ -11,9 +11,34 @@
 //   POST   /whatsapp/links/:id/pairing-code
 //   POST   /whatsapp/links/:id/disconnect
 //   DELETE /whatsapp/links/:id
+//   GET    /catalog
+//   GET    /whatsapp/tools
+//   GET    /whatsapp/links/:id/settings
+//   PUT    /whatsapp/links/:id/settings
+//   POST   /whatsapp/links/:id/tools/:tool
+//   GET    /whatsapp/links/:id/agent-chats
+//   GET    /whatsapp/links/:id/agent-chats/:chatId/messages
+
+const fs = require("fs");
+const path = require("path");
+const { listTools } = require("./whatsapp/tools");
+
+let catalogCache = null;
+function loadCatalog() {
+  if (!catalogCache) {
+    catalogCache = JSON.parse(fs.readFileSync(path.join(__dirname, "catalog.json"), "utf8"));
+  }
+  return catalogCache;
+}
 
 async function connectorRoutes(app, options) {
-  const { users, whatsapp, config, dbEnabled } = options;
+  const { users, whatsapp, agent, config, dbEnabled } = options;
+
+  // Every connector the app supports, from the JSON config file.
+  app.get("/catalog", async () => loadCatalog());
+
+  // The WhatsApp agent toolset (name, category, description, parameters).
+  app.get("/whatsapp/tools", async () => ({ tools: listTools() }));
 
   app.get("/providers", async () => ({
     providers: [
@@ -120,6 +145,65 @@ async function connectorRoutes(app, options) {
     const auth = await users.authenticate(request);
     return whatsapp.remove(auth, request.params.id);
   });
+
+  // ---- agent tools on a link -----------------------------------------------
+
+  app.post(
+    "/whatsapp/links/:id/tools/:tool",
+    {
+      schema: {
+        params: {
+          type: "object",
+          properties: { id: { type: "string" }, tool: { type: "string" } },
+          required: ["id", "tool"]
+        }
+      }
+    },
+    async (request) => {
+      const auth = await users.authenticate(request);
+      return whatsapp.runTool(auth, request.params.id, request.params.tool, request.body);
+    }
+  );
+
+  // ---- connector settings (auto-reply agent) -------------------------------
+
+  app.get("/whatsapp/links/:id/settings", { schema: { params: linkParams } }, async (request) => {
+    const auth = await users.authenticate(request);
+    return whatsapp.getSettings(auth, request.params.id);
+  });
+
+  app.put("/whatsapp/links/:id/settings", { schema: { params: linkParams } }, async (request) => {
+    const auth = await users.authenticate(request);
+    return whatsapp.saveSettings(auth, request.params.id, request.body);
+  });
+
+  // ---- agent chats ---------------------------------------------------------
+
+  app.get("/whatsapp/links/:id/agent-chats", { schema: { params: linkParams } }, async (request) => {
+    const auth = await users.authenticate(request);
+    return whatsapp.listAgentChats(auth, request.params.id);
+  });
+
+  app.get(
+    "/whatsapp/links/:id/agent-chats/:chatId/messages",
+    {
+      schema: {
+        params: {
+          type: "object",
+          properties: { id: { type: "string" }, chatId: { type: "string" } },
+          required: ["id", "chatId"]
+        },
+        querystring: {
+          type: "object",
+          properties: { limit: { type: "string" } }
+        }
+      }
+    },
+    async (request) => {
+      const auth = await users.authenticate(request);
+      return whatsapp.getAgentChatMessages(auth, request.params.id, request.params.chatId, request.query || {});
+    }
+  );
 }
 
 module.exports = connectorRoutes;

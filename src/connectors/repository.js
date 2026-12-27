@@ -65,6 +65,34 @@ function publicDevice(device) {
   };
 }
 
+function mapAgentChat(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    linkId: row.link_id,
+    jid: row.jid,
+    name: row.name,
+    isGroup: row.is_group,
+    lastMessageAt: row.last_message_at,
+    lastMessagePreview: row.last_message_preview,
+    messageCount: row.message_count,
+    createdAt: row.created_at
+  };
+}
+
+function mapAgentMessage(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    chatId: row.chat_id,
+    direction: row.direction,
+    senderJid: row.sender_jid,
+    senderName: row.sender_name,
+    text: row.text,
+    createdAt: row.created_at
+  };
+}
+
 function mapLink(row) {
   if (!row) return null;
   const link = {
@@ -279,6 +307,88 @@ class ConnectorRepository {
 
   async deleteLink(id) {
     await this.db.query("DELETE FROM connector_links WHERE id = $1", [id]);
+  }
+
+  // ---- connector settings (agent, auto-reply, ...) ------------------------
+
+  async getSettings(linkId) {
+    const { rows } = await this.db.query(
+      "SELECT settings, updated_at FROM connector_settings WHERE link_id = $1",
+      [linkId]
+    );
+    return rows[0]
+      ? { settings: rows[0].settings || {}, updatedAt: rows[0].updated_at }
+      : { settings: {}, updatedAt: null };
+  }
+
+  async saveSettings(linkId, settings) {
+    const { rows } = await this.db.query(
+      `INSERT INTO connector_settings (link_id, settings, updated_at)
+       VALUES ($1, $2::jsonb, now())
+       ON CONFLICT (link_id) DO UPDATE SET settings = EXCLUDED.settings, updated_at = now()
+       RETURNING settings, updated_at`,
+      [linkId, JSON.stringify(settings)]
+    );
+    return { settings: rows[0].settings || {}, updatedAt: rows[0].updated_at };
+  }
+
+  // ---- agent chats (auto-reply conversations) -----------------------------
+
+  async upsertAgentChat(linkId, { jid, name = null, isGroup = false, preview = null }) {
+    const { rows } = await this.db.query(
+      `INSERT INTO whatsapp_agent_chats (link_id, jid, name, is_group, last_message_at, last_message_preview, message_count)
+       VALUES ($1, $2, $3, $4, now(), $5, 0)
+       ON CONFLICT (link_id, jid) DO UPDATE SET
+         name = COALESCE(EXCLUDED.name, whatsapp_agent_chats.name),
+         is_group = EXCLUDED.is_group,
+         last_message_at = now(),
+         last_message_preview = EXCLUDED.last_message_preview
+       RETURNING *`,
+      [linkId, jid, name, isGroup, preview]
+    );
+    return mapAgentChat(rows[0]);
+  }
+
+  async addAgentMessage(chatId, { direction, senderJid = null, senderName = null, text = "" }) {
+    const body = String(text || "");
+    const { rows } = await this.db.query(
+      `INSERT INTO whatsapp_agent_messages (chat_id, direction, sender_jid, sender_name, text)
+       VALUES ($1, $2, $3, $4, $5) RETURNING *`,
+      [chatId, direction, senderJid, senderName, body]
+    );
+    await this.db.query(
+      `UPDATE whatsapp_agent_chats
+       SET message_count = message_count + 1, last_message_at = now(), last_message_preview = $2
+       WHERE id = $1`,
+      [chatId, body.slice(0, 160)]
+    );
+    return mapAgentMessage(rows[0]);
+  }
+
+  async listAgentChats(linkId) {
+    const { rows } = await this.db.query(
+      "SELECT * FROM whatsapp_agent_chats WHERE link_id = $1 ORDER BY last_message_at DESC",
+      [linkId]
+    );
+    return rows.map(mapAgentChat);
+  }
+
+  async getAgentChat(linkId, chatId) {
+    const { rows } = await this.db.query(
+      "SELECT * FROM whatsapp_agent_chats WHERE link_id = $1 AND id = $2",
+      [linkId, chatId]
+    );
+    return mapAgentChat(rows[0]);
+  }
+
+  async listAgentMessages(chatId, limit = 100) {
+    const { rows } = await this.db.query(
+      `SELECT * FROM (
+         SELECT * FROM whatsapp_agent_messages WHERE chat_id = $1 ORDER BY created_at DESC LIMIT $2
+       ) recent ORDER BY created_at ASC`,
+      [chatId, limit]
+    );
+    return rows.map(mapAgentMessage);
   }
 
   // ---- database-backed Baileys auth state --------------------------------

@@ -43,6 +43,46 @@ class WhatsAppManager {
     return Boolean(inst && ACTIVE_SOCKET_STATES.has(this.socketStatus(inst)));
   }
 
+  getInstance(linkId) {
+    return this.instances.get(linkId) || null;
+  }
+
+  // Keep the last ~600 messages and the chat list in memory for the agent tools.
+  rememberMessages(inst, messages) {
+    if (!Array.isArray(messages)) return;
+    for (const msg of messages) {
+      const key = msg && msg.key;
+      if (!key || !key.id || !key.remoteJid) continue;
+      inst.messageCache.delete(key.id);
+      inst.messageCache.set(key.id, msg);
+      if (inst.messageCache.size > 600) {
+        inst.messageCache.delete(inst.messageCache.keys().next().value);
+      }
+      const jid = key.remoteJid;
+      const text =
+        (msg.message &&
+          (msg.message.conversation ||
+            (msg.message.extendedTextMessage && msg.message.extendedTextMessage.text) ||
+            (msg.message.imageMessage && msg.message.imageMessage.caption) ||
+            (msg.message.videoMessage && msg.message.videoMessage.caption) ||
+            (msg.message.documentMessage && msg.message.documentMessage.caption))) ||
+        "";
+      const chat = inst.chatCache.get(jid) || {
+        jid,
+        name: jid.endsWith("@g.us") ? jid : msg.pushName || jid,
+        isGroup: jid.endsWith("@g.us"),
+        lastAt: null,
+        preview: ""
+      };
+      if (!chat.name || chat.name === jid) chat.name = msg.pushName || chat.name;
+      chat.lastAt = new Date().toISOString();
+      chat.preview = String(text).slice(0, 120);
+      inst.chatCache.delete(jid);
+      inst.chatCache.set(jid, chat);
+      if (inst.chatCache.size > 300) inst.chatCache.delete(inst.chatCache.keys().next().value);
+    }
+  }
+
   // In-memory details that are not stored in Postgres.
   snapshot(linkId) {
     const inst = this.instances.get(linkId);
@@ -135,9 +175,26 @@ class WhatsAppManager {
       closed: false,
       intentionalStop: false,
       waiters: new Set(),
-      updateChain: Promise.resolve()
+      updateChain: Promise.resolve(),
+      // Recent messages and chats for the agent tools (bounded, memory only).
+      messageCache: new Map(),
+      chatCache: new Map(),
+      timers: new Set()
     };
     this.instances.set(link.id, inst);
+
+    // Feed the tool caches and the auto-reply agent with incoming history.
+    sock.ev.on("messages.upsert", (event) => {
+      this.rememberMessages(inst, event && event.messages);
+      if (typeof this.onMessage === "function") {
+        Promise.resolve(this.onMessage(link.id, event)).catch((err) => {
+          this.logger.warn({ linkId: link.id, err: err.message }, "whatsapp message hook failed");
+        });
+      }
+    });
+    for (const historyEvent of ["messages.set", "messaging-history.set"]) {
+      sock.ev.on(historyEvent, (event) => this.rememberMessages(inst, event && event.messages));
+    }
 
     sock.ev.on("creds.update", () => {
       Promise.resolve(authState.saveCreds()).catch((err) => {
@@ -304,6 +361,8 @@ class WhatsAppManager {
     inst.intentionalStop = true;
     inst.closed = true;
     this.instances.delete(linkId);
+    for (const timer of inst.timers) clearTimeout(timer);
+    inst.timers.clear();
     this.notify(inst);
 
     if (logout && inst.sock && this.socketStatus(inst) === "open" && typeof inst.sock.logout === "function") {

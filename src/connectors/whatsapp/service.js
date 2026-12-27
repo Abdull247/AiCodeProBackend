@@ -4,6 +4,7 @@
 
 const { ApiError } = require("../../plugins/errors");
 const { normalizeFid, ensureUuid, asObject, truncate } = require("../validate");
+const { runTool, listTools } = require("./tools");
 
 const STORAGE_MODES = ["disk", "db"];
 
@@ -21,9 +22,10 @@ function normalizePhoneNumber(value) {
 }
 
 class WhatsAppService {
-  constructor({ repo, manager, config, logger }) {
+  constructor({ repo, manager, agent, config, logger }) {
     this.repo = repo;
     this.manager = manager;
+    this.agent = agent;
     this.config = config;
     this.logger = logger;
     this.defaultSessionStorage = config.connectors.whatsapp.defaultSessionStorage;
@@ -181,6 +183,76 @@ class WhatsAppService {
     }
     await this.repo.deleteLink(link.id);
     return { ok: true, id: link.id };
+  }
+
+  // ---- agent tools -------------------------------------------------------
+
+  // POST /whatsapp/links/:id/tools/:tool : run one tool on the live socket.
+  async runTool(auth, rawId, toolName, body) {
+    const link = await this.getOwnedLink(auth, rawId);
+    const inst = this.manager.getInstance(link.id);
+    const args = asObject(body);
+    try {
+      return await runTool(
+        {
+          sock: inst && inst.sock,
+          link,
+          inst,
+          manager: this.manager,
+          repo: this.repo,
+          logger: this.logger
+        },
+        String(toolName || ""),
+        args
+      );
+    } catch (err) {
+      if (err.code === "TOOL_NOT_FOUND") throw new ApiError(404, "TOOL_NOT_FOUND", err.message);
+      throw new ApiError(502, "TOOL_FAILED", truncate(err.message || "the WhatsApp tool failed"));
+    }
+  }
+
+  // ---- connector settings (auto-reply agent) ------------------------------
+
+  async getSettings(auth, rawId) {
+    const link = await this.getOwnedLink(auth, rawId);
+    const row = await this.repo.getSettings(link.id);
+    return {
+      linkId: link.id,
+      settings: await this.agent.readSettings(link.id),
+      updatedAt: row.updatedAt,
+      defaults: {
+        model: this.config.agent.model,
+        llmConfigured: Boolean(this.config.agent.apiKey),
+        maxHistory: this.config.agent.maxHistory
+      },
+      tools: listTools().map((tool) => ({
+        name: tool.name,
+        category: tool.category,
+        description: tool.description
+      }))
+    };
+  }
+
+  async saveSettings(auth, rawId, body) {
+    const link = await this.getOwnedLink(auth, rawId);
+    await this.agent.saveSettings(link.id, asObject(body));
+    return this.getSettings(auth, rawId);
+  }
+
+  // ---- agent chats --------------------------------------------------------
+
+  async listAgentChats(auth, rawId) {
+    const link = await this.getOwnedLink(auth, rawId);
+    return { linkId: link.id, chats: await this.repo.listAgentChats(link.id) };
+  }
+
+  async getAgentChatMessages(auth, rawId, rawChatId, query) {
+    const link = await this.getOwnedLink(auth, rawId);
+    const chatId = ensureUuid(rawChatId, { code: "INVALID_CHAT_ID", message: "chat id must be a UUID" });
+    const chat = await this.repo.getAgentChat(link.id, chatId);
+    if (!chat) throw new ApiError(404, "CHAT_NOT_FOUND", "this agent chat does not exist");
+    const limit = Math.min(Math.max(Number(query && query.limit) || 100, 1), 500);
+    return { chat, messages: await this.repo.listAgentMessages(chatId, limit) };
   }
 
   // Re-open saved sessions at startup (linked and disconnected links).

@@ -11,6 +11,7 @@ const { runMigrations } = require("../db/migrate");
 const { ConnectorRepository } = require("./repository");
 const { UsersService } = require("./users/service");
 const { WhatsAppManager } = require("./whatsapp/manager");
+const { WhatsAppAgent } = require("./whatsapp/agent");
 const { WhatsAppService } = require("./whatsapp/service");
 const connectorRoutes = require("./routes");
 
@@ -39,9 +40,12 @@ async function connectorsPlugin(app) {
   const repo = new ConnectorRepository(db);
   const users = new UsersService({ repo, config });
   const manager = new WhatsAppManager({ repo, config, logger });
-  const whatsapp = new WhatsAppService({ repo, manager, config, logger });
+  const agent = new WhatsAppAgent({ repo, manager, config, logger });
+  // Incoming messages feed the auto-reply agent (it checks autoReply per link).
+  manager.onMessage = (linkId, event) => agent.handleIncoming(linkId, event);
+  const whatsapp = new WhatsAppService({ repo, manager, agent, config, logger });
 
-  app.decorate("connectors", { db, repo, users, whatsapp, manager });
+  app.decorate("connectors", { db, repo, users, whatsapp, manager, agent });
 
   app.addHook("onReady", async () => {
     if (!db.enabled || migrationsFailed || !config.connectors.whatsapp.restoreOnStart) return;
@@ -66,6 +70,7 @@ async function connectorsPlugin(app) {
   await app.register(connectorRoutes, {
     users,
     whatsapp,
+    agent,
     config,
     dbEnabled: db.enabled
   });

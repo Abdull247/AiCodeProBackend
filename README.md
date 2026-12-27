@@ -215,6 +215,11 @@ connector data routes answer `503 DATABASE_NOT_CONFIGURED`.
 | `CONNECTOR_QR_WAIT_MS` | `10000` | How long link/connect waits for the first QR code or login |
 | `CONNECTOR_RESTORE_SESSIONS` | `true` | Re-open saved `linked`/`disconnected` links at startup |
 | `FIREBASE_PROJECT_ID` | - | Enables Firebase ID token auth (authMode `firebase`) |
+| `AGENT_LLM_API_KEY` | - | Key for the auto-reply agent (OpenAI-compatible). `OPENAI_API_KEY` works too |
+| `AGENT_LLM_BASE_URL` | `https://api.openai.com/v1` | Chat completions base URL for the agent |
+| `AGENT_LLM_MODEL` | `gpt-4o-mini` | Default agent model when a link sets none |
+| `AGENT_MAX_STEPS` | `6` | Most tool steps one auto-reply may take |
+| `AGENT_MAX_HISTORY` | `20` | Default number of older messages the agent reads |
 
 ### Users, auth modes and devices
 
@@ -252,6 +257,13 @@ automatically.
 | POST | `/whatsapp/links/:id/pairing-code` | Pair with a phone number: body `{ phoneNumber: "2348012345678" }`; returns the link with `pairingCode` |
 | POST | `/whatsapp/links/:id/disconnect` | Close the socket, keep the session for a later connect |
 | DELETE | `/whatsapp/links/:id` | Unlink the WhatsApp device, wipe the session, delete the link |
+| GET | `/catalog` | Every connector the app supports, from `src/connectors/catalog.json` |
+| GET | `/whatsapp/tools` | The WhatsApp agent toolset (name, category, description, parameters) |
+| POST | `/whatsapp/links/:id/tools/:tool` | Run one agent tool on the link: body = tool arguments |
+| GET | `/whatsapp/links/:id/settings` | Connector settings, defaults and the tool list |
+| PUT | `/whatsapp/links/:id/settings` | Save settings: `{ autoReply, replyTo, model, fallbackModels, systemPrompt, allowedTools, workspace, historyLimit, replyDelayMs, ignorePrefix }` |
+| GET | `/whatsapp/links/:id/agent-chats` | Chats the auto-reply agent took part in |
+| GET | `/whatsapp/links/:id/agent-chats/:chatId/messages` | Messages of one agent chat (`?limit=`) |
 
 `deviceFid` is required unless you authenticate with `x-firebase-fid` (then
 that device is used) or `x-web-token` (then the user's web device is used).
@@ -267,6 +279,31 @@ with the full phone number (digits, country code) returns an 8 character
 with phone number instead*. The code expires after a few minutes; call the
 endpoint again for a new one. While a code is active the link sends `qr: null`
 and `pairingCode` until the phone links or the socket closes.
+
+### WhatsApp agent tools and auto-reply
+
+`src/connectors/catalog.json` lists the connectors the app supports. Each
+connector lists its features and tool names. The WhatsApp tools live in
+`src/connectors/whatsapp/tools.js`: 70 tools in the groups messaging, chats,
+queries, contacts, groups, media, presence, connection and business (labels and
+catalog). Run one with `POST /whatsapp/links/:id/tools/:tool` on a connected
+link; the body is the tool arguments, for example
+`{ "jid": "2348012345678", "text": "Hello" }`. Tools that need a stored
+message (reply, edit, delete, react, forward, media download) use a per-link
+cache of the last ~600 messages.
+
+When `autoReply` is true in the link settings, new incoming messages start an
+agent turn: the model gets the system prompt, the chat history, the allowed
+tools and the sender text. Tool calls run on the live socket. The final reply
+is sent on the link. Every chat and message is stored in
+`whatsapp_agent_chats` / `whatsapp_agent_messages` (migration `0003`), which the
+app shows as Agent chats. The model, fallbacks, prompt, allowed tools, workspace
+and reply scope (`dm`, `groups` or `all`) come from the link settings. The
+agent needs `AGENT_LLM_API_KEY`; without it, auto-reply logs a warning and does
+not reply. `send_text` is always allowed; when `allowedTools` is empty the agent
+uses a safe default set (text, reaction, reading chats and groups). Labels and
+catalog tools need a WhatsApp Business account; they answer `supported: false`
+on other accounts.
 
 ### Baileys session storage modes
 

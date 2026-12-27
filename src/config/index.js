@@ -68,6 +68,16 @@ module.exports = {
       restoreOnStart: envFlag("CONNECTOR_RESTORE_SESSIONS", true)
     }
   },
+  // Auto-reply agent that runs inside the backend for WhatsApp links. It uses
+  // an OpenAI-compatible chat completions API; the model and fallbacks can be
+  // overridden per link in the connector settings.
+  agent: {
+    apiKey: process.env.AGENT_LLM_API_KEY || process.env.OPENAI_API_KEY || "",
+    baseUrl: (process.env.AGENT_LLM_BASE_URL || "https://api.openai.com/v1").replace(/\/+$/, ""),
+    model: process.env.AGENT_LLM_MODEL || "gpt-4o-mini",
+    maxSteps: Number(process.env.AGENT_MAX_STEPS) || 6,
+    maxHistory: Number(process.env.AGENT_MAX_HISTORY) || 20
+  },
   marketplace: {
     dataRoot,
     skills: {
