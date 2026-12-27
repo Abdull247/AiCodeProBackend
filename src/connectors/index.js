@@ -20,9 +20,15 @@ async function connectorsPlugin(app) {
   const db = createDatabase(config.database, logger);
   let migrationsFailed = false;
 
-  if (!db.enabled) {
-    logger.warn("connectors: DATABASE_URL is not set; connector data routes will answer 503");
-  } else if (config.database.autoMigrate) {
+  // Postgres can be slow to answer (for example a free database waking up).
+  // Do not await migrations here: Fastify fails plugin startup after 10s.
+  // Run them in the background and let the restore hook wait for them.
+  const migrated = (async () => {
+    if (!db.enabled) {
+      logger.warn("connectors: DATABASE_URL is not set; connector data routes will answer 503");
+      return;
+    }
+    if (!config.database.autoMigrate) return;
     try {
       const result = await runMigrations(db, config.database.migrationsDir, logger);
       if (result.applied.length > 0) {
@@ -35,7 +41,7 @@ async function connectorsPlugin(app) {
         "connector migrations failed; run `npm run migrate` and check DATABASE_URL"
       );
     }
-  }
+  })();
 
   const repo = new ConnectorRepository(db);
   const users = new UsersService({ repo, config });
@@ -48,9 +54,12 @@ async function connectorsPlugin(app) {
   app.decorate("connectors", { db, repo, users, whatsapp, manager, agent });
 
   app.addHook("onReady", async () => {
-    if (!db.enabled || migrationsFailed || !config.connectors.whatsapp.restoreOnStart) return;
-    whatsapp.restore().catch((err) => {
-      logger.warn({ err: { message: err.message } }, "whatsapp session restore failed");
+    if (!db.enabled || !config.connectors.whatsapp.restoreOnStart) return;
+    migrated.then(() => {
+      if (migrationsFailed) return;
+      whatsapp.restore().catch((err) => {
+        logger.warn({ err: { message: err.message } }, "whatsapp session restore failed");
+      });
     });
   });
 
