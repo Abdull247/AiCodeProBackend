@@ -3,6 +3,8 @@ const {
   resolveUser,
   hashApiKey,
   generateApiKey,
+  generateWebToken,
+  generateWebFid,
   extractBearerToken
 } = require("../auth");
 const { verifyFirebaseIdToken } = require("../firebase");
@@ -14,7 +16,7 @@ const {
   normalizeFid
 } = require("../validate");
 
-const AUTH_MODES = ["api_key", "device", "firebase"];
+const AUTH_MODES = ["api_key", "device", "firebase", "web"];
 
 class UsersService {
   constructor({ repo, config }) {
@@ -35,7 +37,7 @@ class UsersService {
       throw new ApiError(
         400,
         "INVALID_AUTH_MODE",
-        'authMode must be "api_key", "device" or "firebase"'
+        'authMode must be "api_key", "device", "firebase" or "web"'
       );
     }
     const handle = optionalString(input.handle, "handle", { max: 64 });
@@ -69,6 +71,44 @@ class UsersService {
         authMode,
         device: publicDevice(device),
         note: "Send the Firebase installation ID as the x-firebase-fid header."
+      };
+    }
+
+    // authMode === "web": browser client. The server issues an opaque token
+    // (x-web-token) plus a web device row, so link routes work without a
+    // Firebase installation ID. The browser keeps the token in localStorage.
+    if (authMode === "web") {
+      const deviceName =
+        optionalString(input.deviceName, "deviceName", { max: 100 }) || "Web browser";
+      const platform = optionalString(input.platform, "platform", { max: 32 }) || "web";
+      const user = await this.repo.createUser(handle);
+      const token = generateWebToken();
+      const identity = await this.repo.createIdentity({
+        userId: user.id,
+        authMode: "web",
+        subject: hashApiKey(token),
+        label: deviceName
+      });
+      const device = await this.repo.createDevice({
+        userId: user.id,
+        fid: generateWebFid(),
+        platform,
+        name: deviceName
+      });
+      return {
+        user,
+        authMode,
+        token,
+        tokenType: "x-web-token",
+        identity: {
+          id: identity.id,
+          authMode: identity.authMode,
+          label: identity.label,
+          createdAt: identity.createdAt
+        },
+        device: publicDevice(device),
+        note:
+          "Store token in the browser (localStorage) and send it as the x-web-token header. It is not shown again."
       };
     }
 

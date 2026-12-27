@@ -1,7 +1,10 @@
-// Request -> user resolution for connector routes. Three ways to authenticate:
-//   1. x-api-key: <key>        -> user_identities (auth_mode = "api_key", sha256 of key)
-//   2. x-firebase-fid: <FID>   -> devices (Firebase installation ID registered to a user)
-//   3. Authorization: Bearer <Firebase ID token> -> verified uid tied to the user
+// Request -> user resolution for connector routes. Four ways to authenticate:
+//   1. x-web-token: <aicw_...>  -> user_identities (auth_mode = "web", sha256 of token)
+//      Server-issued token for browser clients that keep it in localStorage.
+//   2. x-api-key: <key>        -> user_identities (auth_mode = "api_key", sha256 of key)
+//   3. x-firebase-fid: <FID>   -> devices (Firebase installation ID registered to a user)
+//   4. Authorization: Bearer <Firebase ID token> -> verified uid tied to the user
+//      Authorization: Bearer aicw_... is accepted as a web token too.
 // A request with none of them gets 401 on authenticated routes.
 
 const crypto = require("crypto");
@@ -14,6 +17,23 @@ function hashApiKey(apiKey) {
 
 function generateApiKey() {
   return `aic_${crypto.randomBytes(24).toString("hex")}`;
+}
+
+const WEB_TOKEN_PREFIX = "aicw_";
+
+// Web client tokens are random, opaque and only stored as a sha256 hash.
+function generateWebToken() {
+  return `${WEB_TOKEN_PREFIX}${crypto.randomBytes(32).toString("hex")}`;
+}
+
+function isWebToken(value) {
+  return typeof value === "string" && value.startsWith(WEB_TOKEN_PREFIX);
+}
+
+// A browser has no Firebase installation ID, so every web client gets its own
+// device row. It satisfies the same format rules (8-128 of [A-Za-z0-9_.:-]).
+function generateWebFid() {
+  return `web_${crypto.randomBytes(16).toString("hex")}`;
 }
 
 function headerValue(headers, name) {
@@ -35,6 +55,24 @@ function unauthorized(message) {
 async function resolveUser(request, { repo, config, required = true }) {
   const headers = request.headers || {};
 
+  const bearerToken = extractBearerToken(request);
+  const webToken = headerValue(headers, "x-web-token") || (isWebToken(bearerToken) ? bearerToken : "");
+  if (webToken) {
+    if (!isWebToken(webToken)) {
+      throw unauthorized("web client tokens start with aicw_");
+    }
+    const identity = await repo.findIdentity("web", hashApiKey(webToken));
+    if (!identity) throw unauthorized("unknown web client token");
+    const user = await repo.getUser(identity.userId);
+    if (!user) throw unauthorized("the user for this web client token no longer exists");
+    await repo.touchIdentity(identity.id).catch(() => {});
+    // Attach the browser device so link routes work without deviceFid.
+    const devices = await repo.listDevices(user.id);
+    const device = devices.find((entry) => entry.platform === "web") || devices[0] || null;
+    if (device) await repo.touchDevice(device.id).catch(() => {});
+    return { user, authMode: "web", device };
+  }
+
   const apiKey = headerValue(headers, "x-api-key");
   if (apiKey) {
     const identity = await repo.findIdentity("api_key", hashApiKey(apiKey));
@@ -55,7 +93,7 @@ async function resolveUser(request, { repo, config, required = true }) {
     return { user, authMode: "device", device };
   }
 
-  const bearer = extractBearerToken(request);
+  const bearer = bearerToken;
   if (bearer) {
     const projectId = config.connectors.firebase.projectId;
     if (!projectId) {
@@ -88,7 +126,9 @@ async function resolveUser(request, { repo, config, required = true }) {
   }
 
   if (required) {
-    throw unauthorized("authenticate with x-api-key, x-firebase-fid, or a Firebase bearer token");
+    throw unauthorized(
+      "authenticate with x-web-token, x-api-key, x-firebase-fid, or a Firebase bearer token"
+    );
   }
   return null;
 }
@@ -97,5 +137,8 @@ module.exports = {
   resolveUser,
   hashApiKey,
   generateApiKey,
+  generateWebToken,
+  generateWebFid,
+  isWebToken,
   extractBearerToken
 };

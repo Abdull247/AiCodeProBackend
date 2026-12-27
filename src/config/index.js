@@ -34,6 +34,15 @@ module.exports = {
   log: {
     level: process.env.LOG_LEVEL || "info"
   },
+  cors: {
+    // Browser clients (the Vyme web app) call this API directly. "*" allows
+    // any origin; set CORS_ORIGINS to a comma separated list to lock it down.
+    allowedOrigins: process.env.CORS_ORIGINS || "*",
+    // Extra request headers allowed in preflight requests.
+    allowedHeaders: process.env.CORS_ALLOWED_HEADERS || "",
+    allowCredentials: envFlag("CORS_ALLOW_CREDENTIALS", false),
+    maxAge: Number(process.env.CORS_MAX_AGE) || 86400
+  },
   database: {
     url: databaseUrl,
     migrationsDir: path.join(__dirname, "..", "..", "migrations"),

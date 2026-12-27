@@ -2,7 +2,9 @@
 
 Backend for AiCode Pro: a JSON-powered **marketplace** (skills, prompts,
 sub-agents), the **AICore toolchain registry** that `aic setup` curls, and
-**connectors** (WhatsApp via Baileys) backed by Postgres.
+**connectors** (WhatsApp via Baileys) backed by Postgres. Clients are the
+Android app and **web browsers** (see [Web clients](#web-clients-browser)): the
+API answers CORS preflight requests, so a web page can call it directly.
 
 Marketplace data lives under `data/marketplace/`. Toolchain metadata lives
 under `data/toolchain/`. Large binaries are stored in Cloudflare R2, not in
@@ -32,6 +34,22 @@ variables (such as Render dashboard values) override `.env`.
 ```bash
 PORT=9000 npm start
 ```
+
+### CORS (browser clients)
+
+Every response carries the `access-control-*` headers and `OPTIONS` preflight
+requests are answered with `204`, so a browser can call the API from another
+origin (`https://app.example.com` -> this API).
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `CORS_ORIGINS` | `*` | Allowed origins, comma separated. `*` allows any origin |
+| `CORS_ALLOWED_HEADERS` | - | Extra request headers allowed in preflight |
+| `CORS_ALLOW_CREDENTIALS` | `false` | Send `access-control-allow-credentials` (cookies are not used) |
+| `CORS_MAX_AGE` | `86400` | How long a browser may cache the preflight result (seconds) |
+
+Auth always travels in headers (`x-web-token`, `x-api-key`,
+`x-firebase-fid`, `Authorization`), never in cookies.
 
 ## API (v1, prefix `/api/marketplace`)
 
@@ -205,21 +223,25 @@ authenticate with one of:
 
 | Header | Auth mode | How it resolves |
 | --- | --- | --- |
+| `x-web-token: aicw_...` | `web` | `user_identities` row (`auth_mode='web'`, subject = sha256 of the token). Issued to browser clients, kept in localStorage |
 | `x-api-key: aic_...` | `api_key` | `user_identities` row (`auth_mode='api_key'`, subject = sha256 of the key) |
 | `x-firebase-fid: <FID>` | `device` | `devices` row registered to a user |
 | `Authorization: Bearer <Firebase ID token>` | `firebase` | RS256 token verified against Google's keys, subject = Firebase uid (needs `FIREBASE_PROJECT_ID`) |
 
-API keys are shown once at creation and stored only as a sha256 hash. A
-Firebase installation ID (FID) identifies a device; it is not a secret, so use
-`api_key` or a verified Firebase token when you need real protection. The
-first authenticated `firebase` request creates the user automatically.
+`Authorization: Bearer aicw_...` is accepted as a web token too.
+
+API keys and web tokens are shown once at creation and stored only as a sha256
+hash. A Firebase installation ID (FID) identifies a device; it is not a secret,
+so use `api_key`, `web` or a verified Firebase token when you need real
+protection. The first authenticated `firebase` request creates the user
+automatically.
 
 ### Endpoints
 
 | Method | Path | Description |
 | --- | --- | --- |
 | GET | `/providers` | Connector catalog (WhatsApp available, storage modes) |
-| POST | `/users` | Register a user: body `{ authMode: "api_key" \| "device" \| "firebase", handle?, firebaseFid?, deviceName?, platform?, label? }` |
+| POST | `/users` | Register a user: body `{ authMode: "api_key" \| "device" \| "firebase" \| "web", handle?, firebaseFid?, deviceName?, platform?, label? }` |
 | GET | `/users/me` | Current user, auth modes/identities and devices |
 | POST | `/users/me/devices` | Attach a device: body `{ firebaseFid, name?, platform? }` |
 | POST | `/users/me/api-keys` | Create another API key: body `{ label? }` |
@@ -231,7 +253,8 @@ first authenticated `firebase` request creates the user automatically.
 | DELETE | `/whatsapp/links/:id` | Unlink the WhatsApp device, wipe the session, delete the link |
 
 `deviceFid` is required unless you authenticate with `x-firebase-fid` (then
-that device is used). The link `status` is one of `pending` (waiting for QR
+that device is used) or `x-web-token` (then the user's web device is used).
+The link `status` is one of `pending` (waiting for QR
 scan), `linked`, `disconnected` (socket closed, session kept) or `logged_out`
 (WhatsApp removed the device; session was wiped). `qr` is the Baileys QR
 string to render in the app; it changes every ~20 seconds, so poll
@@ -283,3 +306,34 @@ curl -s "$HOST/api/connectors/whatsapp/links/$LINK_ID" -H "x-api-key: $AI_API_KE
 
 The Android app can also use `x-firebase-fid` instead of `x-api-key` for
 every step after the device is registered.
+
+### Web clients (browser)
+
+A browser has no Firebase installation ID, so `authMode: "web"` creates the
+user, a `web` device row (fid `web_<random>`, platform `web`) and an opaque
+token `aicw_...`. The page keeps the token in `localStorage` and sends it as
+`x-web-token`. Registration is the only public step; after that every call
+uses the token, and `GET /users/me` returns the devices (including the web
+device needed by the WhatsApp routes).
+
+```bash
+# 1. Register a browser client (store token + device.fid in localStorage)
+curl -s -X POST "$HOST/api/connectors/users" \
+  -H "Content-Type: application/json" \
+  -d '{"authMode":"web","deviceName":"Chrome on macOS"}'
+
+# 2. Check the client and its devices
+curl -s "$HOST/api/connectors/users/me" -H "x-web-token: $WEB_TOKEN"
+
+# 3. Link WhatsApp: the web device is used, no deviceFid needed
+curl -s -X POST "$HOST/api/connectors/whatsapp/links" \
+  -H "Content-Type: application/json" \
+  -H "x-web-token: $WEB_TOKEN" \
+  -d '{"sessionStorage":"db"}'
+
+# 4. Poll while status is "pending" and render the returned qr
+curl -s "$HOST/api/connectors/whatsapp/links/$LINK_ID" -H "x-web-token: $WEB_TOKEN"
+```
+
+A token is the whole identity of that browser profile: treat it like a
+password and never put it in a URL.

@@ -4,6 +4,7 @@
 const Fastify = require("fastify");
 const config = require("./src/config");
 const { registerErrorHandler } = require("./src/plugins/errors");
+const { addCors } = require("./src/plugins/cors");
 const marketplacePlugin = require("./src/marketplace");
 const toolchainPlugin = require("./src/toolchain");
 const connectorsPlugin = require("./src/connectors");
@@ -14,12 +15,13 @@ const app = Fastify({
 });
 
 registerErrorHandler(app);
+addCors(app, config.cors);
 
 // Liveness probe.
 app.get("/api/health", async () => ({
   status: "ok",
   service: "aicode-pro-backend",
-  version: "1.1.0",
+  version: "1.2.0",
   time: new Date().toISOString()
 }));
 
@@ -37,7 +39,7 @@ app.get("/", async () => ({
     "GET /api/toolchain/manifest?channel=stable&arch=linux-arm64&profile=minimal",
     "PUT /api/toolchain/upload?component=<id>&arch=<arch>&filename=<name>",
     "GET /api/connectors/providers",
-    "POST /api/connectors/users",
+    "POST /api/connectors/users  (authMode: api_key | device | firebase | web)",
     "GET /api/connectors/users/me",
     "POST /api/connectors/users/me/devices",
     "POST /api/connectors/users/me/api-keys",
@@ -49,6 +51,11 @@ app.get("/", async () => ({
     "DELETE /api/connectors/whatsapp/links/:id"
   ]
 }));
+
+// Browser clients: the API answers CORS preflight requests and returns the
+// access-control headers, so the web app can call it directly. Web clients
+// register with POST /api/connectors/users { authMode: "web" } and keep the
+// returned token in localStorage, sent back as the x-web-token header.
 
 app.register(marketplacePlugin, { prefix: "/api/marketplace" });
 app.register(toolchainPlugin, { prefix: "/api/toolchain" });
