@@ -249,16 +249,24 @@ automatically.
 | POST | `/whatsapp/links` | Create and connect a link: body `{ deviceFid?, sessionStorage?: "disk" \| "db" }`; returns the link with `qr` |
 | GET | `/whatsapp/links/:id` | Link detail; `qr` is filled while pairing |
 | POST | `/whatsapp/links/:id/connect` | Start/reconnect the socket (new QR when no valid session) |
+| POST | `/whatsapp/links/:id/pairing-code` | Pair with a phone number: body `{ phoneNumber: "2348012345678" }`; returns the link with `pairingCode` |
 | POST | `/whatsapp/links/:id/disconnect` | Close the socket, keep the session for a later connect |
 | DELETE | `/whatsapp/links/:id` | Unlink the WhatsApp device, wipe the session, delete the link |
 
 `deviceFid` is required unless you authenticate with `x-firebase-fid` (then
 that device is used) or `x-web-token` (then the user's web device is used).
-The link `status` is one of `pending` (waiting for QR
-scan), `linked`, `disconnected` (socket closed, session kept) or `logged_out`
+The link `status` is one of `pending` (waiting for QR scan or pairing code),
+`linked`, `disconnected` (socket closed, session kept) or `logged_out`
 (WhatsApp removed the device; session was wiped). `qr` is the Baileys QR
 string to render in the app; it changes every ~20 seconds, so poll
 `GET /whatsapp/links/:id` while `status` is `pending`.
+
+A phone can also link without a camera: `POST /whatsapp/links/:id/pairing-code`
+with the full phone number (digits, country code) returns an 8 character
+`pairingCode` that the user types in WhatsApp under *Linked devices -> Link
+with phone number instead*. The code expires after a few minutes; call the
+endpoint again for a new one. While a code is active the link sends `qr: null`
+and `pairingCode` until the phone links or the socket closes.
 
 ### Baileys session storage modes
 

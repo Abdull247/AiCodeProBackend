@@ -8,6 +8,7 @@
 //   POST   /whatsapp/links
 //   GET    /whatsapp/links/:id
 //   POST   /whatsapp/links/:id/connect
+//   POST   /whatsapp/links/:id/pairing-code
 //   POST   /whatsapp/links/:id/disconnect
 //   DELETE /whatsapp/links/:id
 
@@ -92,6 +93,23 @@ async function connectorRoutes(app, options) {
     const auth = await users.authenticate(request);
     return whatsapp.connect(auth, request.params.id);
   });
+
+  app.post(
+    "/whatsapp/links/:id/pairing-code",
+    {
+      schema: {
+        params: linkParams,
+        body: {
+          type: "object",
+          properties: { phoneNumber: { type: "string" }, phone: { type: "string" } }
+        }
+      }
+    },
+    async (request) => {
+      const auth = await users.authenticate(request);
+      return whatsapp.requestPairingCode(auth, request.params.id, request.body);
+    }
+  );
 
   app.post("/whatsapp/links/:id/disconnect", { schema: { params: linkParams } }, async (request) => {
     const auth = await users.authenticate(request);

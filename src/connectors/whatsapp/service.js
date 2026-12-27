@@ -7,6 +7,19 @@ const { normalizeFid, ensureUuid, asObject, truncate } = require("../validate");
 
 const STORAGE_MODES = ["disk", "db"];
 
+// Pairing codes need the full number with the country code, digits only.
+function normalizePhoneNumber(value) {
+  const digits = String(value === undefined || value === null ? "" : value).replace(/[^\d]/g, "");
+  if (digits.length < 8 || digits.length > 15) {
+    throw new ApiError(
+      400,
+      "INVALID_PHONE_NUMBER",
+      "phoneNumber must be the full number with the country code (8 to 15 digits)"
+    );
+  }
+  return digits;
+}
+
 class WhatsAppService {
   constructor({ repo, manager, config, logger }) {
     this.repo = repo;
@@ -66,6 +79,8 @@ class WhatsAppService {
       lastError: link.lastError,
       qr,
       qrUpdatedAt: qr ? snap.qrUpdatedAt : null,
+      pairingCode: link.status === "linked" ? null : snap.pairingCode,
+      pairingCodeUpdatedAt: link.status === "linked" ? null : snap.pairingCodeUpdatedAt,
       loginFailure: snap.loginFailure,
       connected: snap.connected,
       active: snap.active,
@@ -112,6 +127,32 @@ class WhatsAppService {
       return this.serialize(link);
     }
     await this.startSafely(link, { wait: true });
+    const fresh = await this.repo.getLink(link.id);
+    return this.serialize(fresh);
+  }
+
+  // POST /whatsapp/links/:id/pairing-code: pair with a phone number instead of a
+  // QR code. Body: { phoneNumber: "2348012345678" }. The link status stays
+  // pending until the phone enters the code.
+  async requestPairingCode(auth, rawId, body) {
+    const input = asObject(body);
+    const phoneNumber = normalizePhoneNumber(input.phoneNumber || input.phone);
+    const link = await this.getOwnedLink(auth, rawId);
+    if (link.status === "linked") {
+      throw new ApiError(409, "LINK_ALREADY_LINKED", "this WhatsApp link is already paired; unlink it first");
+    }
+    try {
+      await this.manager.requestPairingCode(link, phoneNumber);
+    } catch (err) {
+      this.logger.warn({ linkId: link.id, err: err.message }, "whatsapp pairing code failed");
+      const raw = String((err && err.message) || "");
+      const message = /bad-request/i.test(raw)
+        ? "WhatsApp did not accept this phone number. Check the country code and try again."
+        : /rate-overlimit|too many/i.test(raw)
+          ? "WhatsApp is limiting code requests. Wait a minute, then try again."
+          : truncate(raw || "WhatsApp refused the pairing code");
+      throw new ApiError(502, "PAIRING_CODE_FAILED", message);
+    }
     const fresh = await this.repo.getLink(link.id);
     return this.serialize(fresh);
   }
@@ -167,4 +208,4 @@ class WhatsAppService {
   }
 }
 
-module.exports = { WhatsAppService };
+module.exports = { WhatsAppService, normalizePhoneNumber };

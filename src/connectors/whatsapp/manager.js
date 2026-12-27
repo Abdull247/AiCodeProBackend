@@ -47,11 +47,21 @@ class WhatsAppManager {
   snapshot(linkId) {
     const inst = this.instances.get(linkId);
     if (!inst) {
-      return { qr: null, qrUpdatedAt: null, connected: false, active: false, loginFailure: null };
+      return {
+        qr: null,
+        qrUpdatedAt: null,
+        pairingCode: null,
+        pairingCodeUpdatedAt: null,
+        connected: false,
+        active: false,
+        loginFailure: null
+      };
     }
     return {
       qr: inst.qr,
       qrUpdatedAt: inst.qrUpdatedAt,
+      pairingCode: inst.pairingCode,
+      pairingCodeUpdatedAt: inst.pairingCodeUpdatedAt,
       connected: this.socketStatus(inst) === "open",
       active: ACTIVE_SOCKET_STATES.has(this.socketStatus(inst)),
       loginFailure: inst.loginFailure
@@ -119,6 +129,8 @@ class WhatsAppManager {
       authState,
       qr: null,
       qrUpdatedAt: null,
+      pairingCode: null,
+      pairingCodeUpdatedAt: null,
       loginFailure: null,
       closed: false,
       intentionalStop: false,
@@ -178,6 +190,8 @@ class WhatsAppManager {
     if (connection === "open") {
       inst.qr = null;
       inst.qrUpdatedAt = null;
+      inst.pairingCode = null;
+      inst.pairingCodeUpdatedAt = null;
       inst.loginFailure = null;
       inst.closed = false;
       const jid = (inst.sock.user && inst.sock.user.id) || null;
@@ -200,6 +214,8 @@ class WhatsAppManager {
     if (connection === "close") {
       inst.qr = null;
       inst.qrUpdatedAt = null;
+      inst.pairingCode = null;
+      inst.pairingCodeUpdatedAt = null;
       inst.closed = true;
 
       if (inst.intentionalStop) {
@@ -258,6 +274,26 @@ class WhatsAppManager {
 
   isLoggedOut(statusCode) {
     return statusCode === 401;
+  }
+
+  // Pair without a camera: WhatsApp shows an 8 character code that the phone
+  // types in (Linked devices -> Link with phone number instead). Baileys only
+  // accepts the request once the websocket is open, so start the socket and
+  // wait for it. A code replaces the QR view for this link.
+  async requestPairingCode(link, phoneNumber) {
+    const inst = await this.start(link);
+    try {
+      await inst.sock.waitForSocketOpen();
+      const code = await inst.sock.requestPairingCode(phoneNumber);
+      inst.qr = null;
+      inst.qrUpdatedAt = null;
+      inst.pairingCode = code;
+      inst.pairingCodeUpdatedAt = new Date().toISOString();
+      this.notify(inst);
+      return code;
+    } catch (err) {
+      throw new Error(truncate(err && err.message ? err.message : "pairing code request failed"));
+    }
   }
 
   // Close the socket. With logout:true the device is also unlinked from the
