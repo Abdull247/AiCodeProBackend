@@ -94,6 +94,53 @@
         "get_catalog",
         "send_catalog"
       ]
+    },
+    {
+      "id": "youtube",
+      "name": "YouTube",
+      "description": "Connect a YouTube channel with Google OAuth. The agent can read the channel and analytics, upload and manage videos, playlists, comments and live broadcasts.",
+      "library": "YouTube Data API v3 (Google OAuth 2.0)",
+      "status": "available",
+      "auth": "oauth2",
+      "features": [
+        "Google OAuth connect with encrypted refresh tokens (multiple channels per user)",
+        "channel details and statistics",
+        "channel and per-video analytics (views, watch time, subscribers, likes, comments)",
+        "list, get, search, upload, update and delete videos",
+        "video thumbnails",
+        "playlists: list, create, update, delete, list items, add and remove videos",
+        "comments: list, reply, moderate and delete",
+        "live broadcasts list"
+      ],
+      "toolsEndpoint": "/api/connectors/youtube/tools",
+      "accountsEndpoint": "/api/connectors/youtube/accounts",
+      "connectEndpoint": "/api/connectors/youtube/connect",
+      "callbackEndpoint": "/api/connectors/youtube/callback",
+      "tools": [
+        "get_account_info",
+        "get_channel",
+        "get_channel_analytics",
+        "get_video_analytics",
+        "list_videos",
+        "get_video",
+        "search_videos",
+        "upload_video",
+        "update_video",
+        "delete_video",
+        "set_thumbnail",
+        "list_playlists",
+        "create_playlist",
+        "update_playlist",
+        "delete_playlist",
+        "list_playlist_items",
+        "add_playlist_item",
+        "remove_playlist_item",
+        "list_comments",
+        "reply_to_comment",
+        "moderate_comment",
+        "delete_comment",
+        "list_live_broadcasts"
+      ]
     }
   ]
 }

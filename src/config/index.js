@@ -68,6 +68,16 @@ module.exports = {
       restoreOnStart: envFlag("CONNECTOR_RESTORE_SESSIONS", true)
     }
   },
+  // YouTube connector: Google OAuth 2.0 client and token encryption key.
+  // Redirect URI must be exactly <public backend URL>/api/connectors/youtube/callback.
+  youtube: {
+    clientId: process.env.GOOGLE_CLIENT_ID || "",
+    clientSecret: process.env.GOOGLE_CLIENT_SECRET || "",
+    redirectUri: process.env.GOOGLE_REDIRECT_URI || "",
+    returnUrl: process.env.YOUTUBE_RETURN_URL || "",
+    tokenEncryptionKey: process.env.TOKEN_ENCRYPTION_KEY || "",
+    analyticsEnabled: envFlag("YOUTUBE_ANALYTICS_ENABLED", true)
+  },
   // Auto-reply agent that runs inside the backend for WhatsApp links. It uses
   // an OpenAI-compatible chat completions API; the model and fallbacks can be
   // overridden per link in the connector settings.

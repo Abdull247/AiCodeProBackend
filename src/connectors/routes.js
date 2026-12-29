@@ -18,6 +18,13 @@
 //   POST   /whatsapp/links/:id/tools/:tool
 //   GET    /whatsapp/links/:id/agent-chats
 //   GET    /whatsapp/links/:id/agent-chats/:chatId/messages
+//   POST   /youtube/connect
+//   GET    /youtube/callback
+//   GET    /youtube/accounts
+//   POST   /youtube/accounts/:id/default
+//   DELETE /youtube/accounts/:id
+//   GET    /youtube/tools
+//   POST   /youtube/accounts/:id/tools/:tool
 
 const fs = require("fs");
 const path = require("path");
@@ -32,7 +39,7 @@ function loadCatalog() {
 }
 
 async function connectorRoutes(app, options) {
-  const { users, whatsapp, agent, config, dbEnabled } = options;
+  const { users, whatsapp, youtube, agent, config, dbEnabled } = options;
 
   // Every connector the app supports, from the JSON config file.
   app.get("/catalog", async () => loadCatalog());
@@ -51,6 +58,19 @@ async function connectorRoutes(app, options) {
         library: "@whiskeysockets/baileys",
         sessionStorageModes: ["disk", "db"],
         defaultSessionStorage: config.connectors.whatsapp.defaultSessionStorage
+      },
+      {
+        id: "youtube",
+        name: "YouTube",
+        description:
+          "Connect a YouTube channel with Google OAuth. The agent can read channel details and analytics, upload and manage videos, playlists, comments and live broadcasts.",
+        available: Boolean(dbEnabled && youtube.isConfigured()),
+        configured: youtube.isConfigured(),
+        missingConfig: youtube.missingConfig(),
+        auth: "oauth2",
+        redirectUri: config.youtube.redirectUri || null,
+        toolsEndpoint: "/api/connectors/youtube/tools",
+        accountsEndpoint: "/api/connectors/youtube/accounts"
       }
     ]
   }));
@@ -162,6 +182,61 @@ async function connectorRoutes(app, options) {
     async (request) => {
       const auth = await users.authenticate(request);
       return whatsapp.runTool(auth, request.params.id, request.params.tool, request.body);
+    }
+  );
+
+  // ---- YouTube accounts and tools -----------------------------------------
+
+  const accountParams = {
+    type: "object",
+    properties: { id: { type: "string" } },
+    required: ["id"]
+  };
+
+  app.get("/youtube/tools", async () => ({ tools: youtube.listTools() }));
+
+  app.post("/youtube/connect", async (request) => {
+    const auth = await users.authenticate(request);
+    return youtube.connect(auth, request.body);
+  });
+
+  // Google redirects the browser here. No app auth header: the user comes
+  // from the one-time state row created by /youtube/connect.
+  app.get("/youtube/callback", async (request, reply) => {
+    const result = await youtube.callback(request.query || {});
+    if (result.redirectUrl) return reply.redirect(result.redirectUrl);
+    return reply.code(result.ok ? 200 : 400).type("text/html; charset=utf-8").send(youtube.callbackPage(result));
+  });
+
+  app.get("/youtube/accounts", async (request) => {
+    const auth = await users.authenticate(request);
+    return youtube.listAccounts(auth);
+  });
+
+  app.post("/youtube/accounts/:id/default", { schema: { params: accountParams } }, async (request) => {
+    const auth = await users.authenticate(request);
+    return youtube.setDefault(auth, request.params.id);
+  });
+
+  app.delete("/youtube/accounts/:id", { schema: { params: accountParams } }, async (request) => {
+    const auth = await users.authenticate(request);
+    return youtube.remove(auth, request.params.id);
+  });
+
+  app.post(
+    "/youtube/accounts/:id/tools/:tool",
+    {
+      schema: {
+        params: {
+          type: "object",
+          properties: { id: { type: "string" }, tool: { type: "string" } },
+          required: ["id", "tool"]
+        }
+      }
+    },
+    async (request) => {
+      const auth = await users.authenticate(request);
+      return youtube.runTool(auth, request.params.id, request.params.tool, request.body);
     }
   );
 

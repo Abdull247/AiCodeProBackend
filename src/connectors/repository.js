@@ -93,6 +93,30 @@ function mapAgentMessage(row) {
   };
 }
 
+function mapAccount(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    userId: row.user_id,
+    provider: row.provider,
+    providerAccountId: row.provider_account_id,
+    channelId: row.provider_account_id,
+    displayName: row.display_name,
+    title: row.display_name,
+    handle: row.handle,
+    email: row.email,
+    avatarUrl: row.avatar_url,
+    status: row.status,
+    grantedScopes: row.granted_scopes || [],
+    isDefault: Boolean(row.is_default),
+    lastError: row.last_error,
+    metadata: row.metadata || {},
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    connectedAt: row.connected_at
+  };
+}
+
 function mapLink(row) {
   if (!row) return null;
   const link = {
@@ -389,6 +413,173 @@ class ConnectorRepository {
       [chatId, limit]
     );
     return rows.map(mapAgentMessage);
+  }
+
+  // ---- OAuth accounts (YouTube) and encrypted credentials -----------------
+
+  async createOAuthState({ state, userId, provider, redirectUrl = null }) {
+    await this.db.query(
+      "INSERT INTO connector_oauth_states (state, user_id, provider, redirect_url) VALUES ($1, $2, $3, $4)",
+      [state, userId, provider, redirectUrl]
+    );
+  }
+
+  // One-time state: removes the row and returns it only when it is fresh.
+  async consumeOAuthState(state, provider) {
+    const { rows } = await this.db.query(
+      `DELETE FROM connector_oauth_states
+       WHERE state = $1 AND provider = $2 AND created_at > now() - interval '10 minutes'
+       RETURNING *`,
+      [state, provider]
+    );
+    const row = rows[0];
+    if (!row) return null;
+    return {
+      state: row.state,
+      userId: row.user_id,
+      provider: row.provider,
+      redirectUrl: row.redirect_url,
+      createdAt: row.created_at
+    };
+  }
+
+  async upsertAccountWithCredentials({
+    userId,
+    provider,
+    providerAccountId,
+    displayName = null,
+    handle = null,
+    email = null,
+    avatarUrl = null,
+    grantedScopes = [],
+    metadata = {},
+    refreshTokenEncrypted = null
+  }) {
+    return this.db.withTransaction(async (tx) => {
+      const existing = await tx.query(
+        "SELECT id FROM connector_accounts WHERE user_id = $1 AND provider = $2 AND provider_account_id = $3",
+        [userId, provider, providerAccountId]
+      );
+      let row;
+      if (existing.rows[0]) {
+        const updated = await tx.query(
+          `UPDATE connector_accounts
+           SET display_name = $2, handle = $3, email = $4, avatar_url = $5,
+               status = 'connected', granted_scopes = $6::text[], last_error = NULL,
+               metadata = $7::jsonb, updated_at = now(), connected_at = now()
+           WHERE id = $1 RETURNING *`,
+          [existing.rows[0].id, displayName, handle, email, avatarUrl, grantedScopes, JSON.stringify(metadata)]
+        );
+        row = updated.rows[0];
+      } else {
+        const any = await tx.query(
+          "SELECT 1 FROM connector_accounts WHERE user_id = $1 AND provider = $2 LIMIT 1",
+          [userId, provider]
+        );
+        const inserted = await tx.query(
+          `INSERT INTO connector_accounts
+             (user_id, provider, provider_account_id, display_name, handle, email, avatar_url,
+              granted_scopes, is_default, metadata)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8::text[], $9, $10::jsonb)
+           RETURNING *`,
+          [
+            userId,
+            provider,
+            providerAccountId,
+            displayName,
+            handle,
+            email,
+            avatarUrl,
+            grantedScopes,
+            any.rows.length === 0,
+            JSON.stringify(metadata)
+          ]
+        );
+        row = inserted.rows[0];
+      }
+      if (refreshTokenEncrypted) {
+        await tx.query(
+          `INSERT INTO connector_credentials (account_id, refresh_token_encrypted)
+           VALUES ($1, $2)
+           ON CONFLICT (account_id) DO UPDATE
+           SET refresh_token_encrypted = EXCLUDED.refresh_token_encrypted,
+               encryption_version = connector_credentials.encryption_version + 1,
+               updated_at = now()`,
+          [row.id, refreshTokenEncrypted]
+        );
+      }
+      return mapAccount(row);
+    });
+  }
+
+  async listAccounts(userId, provider) {
+    const { rows } = await this.db.query(
+      "SELECT * FROM connector_accounts WHERE user_id = $1 AND provider = $2 ORDER BY created_at ASC",
+      [userId, provider]
+    );
+    return rows.map(mapAccount);
+  }
+
+  async getAccount(id) {
+    const { rows } = await this.db.query("SELECT * FROM connector_accounts WHERE id = $1", [id]);
+    return mapAccount(rows[0]);
+  }
+
+  async getAccountCredential(accountId) {
+    const { rows } = await this.db.query(
+      "SELECT refresh_token_encrypted FROM connector_credentials WHERE account_id = $1",
+      [accountId]
+    );
+    return rows[0] ? rows[0].refresh_token_encrypted : null;
+  }
+
+  async updateAccount(id, fields) {
+    const columns = {
+      displayName: "display_name",
+      handle: "handle",
+      email: "email",
+      avatarUrl: "avatar_url",
+      status: "status",
+      grantedScopes: "granted_scopes",
+      isDefault: "is_default",
+      lastError: "last_error",
+      metadata: "metadata"
+    };
+    const sets = [];
+    const params = [id];
+    for (const [key, value] of Object.entries(fields)) {
+      const column = columns[key];
+      if (!column) continue;
+      params.push(value);
+      if (column === "metadata") sets.push(`${column} = $${params.length}::jsonb`);
+      else if (column === "granted_scopes") sets.push(`${column} = $${params.length}::text[]`);
+      else sets.push(`${column} = $${params.length}`);
+    }
+    if (sets.length === 0) return this.getAccount(id);
+    sets.push("updated_at = now()");
+    const { rows } = await this.db.query(
+      `UPDATE connector_accounts SET ${sets.join(", ")} WHERE id = $1 RETURNING *`,
+      params
+    );
+    return mapAccount(rows[0]);
+  }
+
+  async setDefaultAccount(userId, provider, accountId) {
+    return this.db.withTransaction(async (tx) => {
+      await tx.query(
+        "UPDATE connector_accounts SET is_default = false, updated_at = now() WHERE user_id = $1 AND provider = $2 AND id <> $3",
+        [userId, provider, accountId]
+      );
+      const { rows } = await tx.query(
+        "UPDATE connector_accounts SET is_default = true, updated_at = now() WHERE id = $1 AND user_id = $2 AND provider = $3 RETURNING *",
+        [accountId, userId, provider]
+      );
+      return mapAccount(rows[0]);
+    });
+  }
+
+  async deleteAccount(id) {
+    await this.db.query("DELETE FROM connector_accounts WHERE id = $1", [id]);
   }
 
   // ---- database-backed Baileys auth state --------------------------------

@@ -13,6 +13,7 @@ const { UsersService } = require("./users/service");
 const { WhatsAppManager } = require("./whatsapp/manager");
 const { WhatsAppAgent } = require("./whatsapp/agent");
 const { WhatsAppService } = require("./whatsapp/service");
+const { YouTubeService } = require("./youtube/service");
 const connectorRoutes = require("./routes");
 
 async function connectorsPlugin(app) {
@@ -50,8 +51,9 @@ async function connectorsPlugin(app) {
   // Incoming messages feed the auto-reply agent (it checks autoReply per link).
   manager.onMessage = (linkId, event) => agent.handleIncoming(linkId, event);
   const whatsapp = new WhatsAppService({ repo, manager, agent, config, logger });
+  const youtube = new YouTubeService({ repo, config, logger });
 
-  app.decorate("connectors", { db, repo, users, whatsapp, manager, agent });
+  app.decorate("connectors", { db, repo, users, whatsapp, youtube, manager, agent });
 
   app.addHook("onReady", async () => {
     if (!db.enabled || !config.connectors.whatsapp.restoreOnStart) return;
@@ -79,6 +81,7 @@ async function connectorsPlugin(app) {
   await app.register(connectorRoutes, {
     users,
     whatsapp,
+    youtube,
     agent,
     config,
     dbEnabled: db.enabled
