@@ -48,7 +48,11 @@ app.get("/", async () => ({
     "GET /api/connectors/whatsapp/links/:id",
     "POST /api/connectors/whatsapp/links/:id/connect",
     "POST /api/connectors/whatsapp/links/:id/disconnect",
-    "DELETE /api/connectors/whatsapp/links/:id"
+    "DELETE /api/connectors/whatsapp/links/:id",
+    "GET /api/connectors/youtube/accounts",
+    "POST /api/connectors/youtube/connect",
+    "GET /api/connectors/gmail/accounts",
+    "POST /api/connectors/gmail/connect"
   ]
 }));
 

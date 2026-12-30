@@ -141,6 +141,55 @@
         "delete_comment",
         "list_live_broadcasts"
       ]
+    },
+    {
+      "id": "gmail",
+      "name": "Gmail",
+      "description": "Connect a Gmail account with Google OAuth. The agent can read, search, send, reply to, label, draft, trash and delete email, and manage labels and threads.",
+      "library": "Gmail API v1 (Google OAuth 2.0)",
+      "status": "available",
+      "auth": "oauth2",
+      "features": [
+        "Google OAuth connect with encrypted refresh tokens (multiple accounts per user)",
+        "profile and label overview",
+        "list, search and read messages and whole threads",
+        "send email and reply in-thread, with CC/BCC and attachments from URLs or data URLs",
+        "drafts: list, get, create, update, send and delete",
+        "labels: list, create, update and delete; add or remove labels on messages and threads",
+        "trash, untrash and permanently delete messages and threads"
+      ],
+      "toolsEndpoint": "/api/connectors/gmail/tools",
+      "accountsEndpoint": "/api/connectors/gmail/accounts",
+      "connectEndpoint": "/api/connectors/gmail/connect",
+      "callbackEndpoint": "/api/connectors/gmail/callback",
+      "tools": [
+        "get_account_info",
+        "get_profile",
+        "list_labels",
+        "create_label",
+        "update_label",
+        "delete_label",
+        "list_messages",
+        "search_messages",
+        "get_message",
+        "send_message",
+        "reply_message",
+        "modify_message",
+        "trash_message",
+        "untrash_message",
+        "delete_message",
+        "get_thread",
+        "modify_thread",
+        "trash_thread",
+        "untrash_thread",
+        "delete_thread",
+        "list_drafts",
+        "get_draft",
+        "create_draft",
+        "update_draft",
+        "send_draft",
+        "delete_draft"
+      ]
     }
   ]
 }

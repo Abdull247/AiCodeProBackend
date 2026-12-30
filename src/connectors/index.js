@@ -14,6 +14,7 @@ const { WhatsAppManager } = require("./whatsapp/manager");
 const { WhatsAppAgent } = require("./whatsapp/agent");
 const { WhatsAppService } = require("./whatsapp/service");
 const { YouTubeService } = require("./youtube/service");
+const { GmailService } = require("./gmail/service");
 const connectorRoutes = require("./routes");
 
 async function connectorsPlugin(app) {
@@ -52,8 +53,9 @@ async function connectorsPlugin(app) {
   manager.onMessage = (linkId, event) => agent.handleIncoming(linkId, event);
   const whatsapp = new WhatsAppService({ repo, manager, agent, config, logger });
   const youtube = new YouTubeService({ repo, config, logger });
+  const gmail = new GmailService({ repo, config, logger });
 
-  app.decorate("connectors", { db, repo, users, whatsapp, youtube, manager, agent });
+  app.decorate("connectors", { db, repo, users, whatsapp, youtube, gmail, manager, agent });
 
   app.addHook("onReady", async () => {
     if (!db.enabled || !config.connectors.whatsapp.restoreOnStart) return;
@@ -82,6 +84,7 @@ async function connectorsPlugin(app) {
     users,
     whatsapp,
     youtube,
+    gmail,
     agent,
     config,
     dbEnabled: db.enabled

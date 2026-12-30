@@ -25,6 +25,13 @@
 //   DELETE /youtube/accounts/:id
 //   GET    /youtube/tools
 //   POST   /youtube/accounts/:id/tools/:tool
+//   POST   /gmail/connect
+//   GET    /gmail/callback
+//   GET    /gmail/accounts
+//   POST   /gmail/accounts/:id/default
+//   DELETE /gmail/accounts/:id
+//   GET    /gmail/tools
+//   POST   /gmail/accounts/:id/tools/:tool
 
 const fs = require("fs");
 const path = require("path");
@@ -39,7 +46,7 @@ function loadCatalog() {
 }
 
 async function connectorRoutes(app, options) {
-  const { users, whatsapp, youtube, agent, config, dbEnabled } = options;
+  const { users, whatsapp, youtube, gmail, agent, config, dbEnabled } = options;
 
   // Every connector the app supports, from the JSON config file.
   app.get("/catalog", async () => loadCatalog());
@@ -71,6 +78,19 @@ async function connectorRoutes(app, options) {
         redirectUri: config.youtube.redirectUri || null,
         toolsEndpoint: "/api/connectors/youtube/tools",
         accountsEndpoint: "/api/connectors/youtube/accounts"
+      },
+      {
+        id: "gmail",
+        name: "Gmail",
+        description:
+          "Connect a Gmail account with Google OAuth. The agent can read, search, send, reply to, label, draft, trash and delete email, and manage labels and threads.",
+        available: Boolean(dbEnabled && gmail.isConfigured()),
+        configured: gmail.isConfigured(),
+        missingConfig: gmail.missingConfig(),
+        auth: "oauth2",
+        redirectUri: config.gmail.redirectUri || null,
+        toolsEndpoint: "/api/connectors/gmail/tools",
+        accountsEndpoint: "/api/connectors/gmail/accounts"
       }
     ]
   }));
@@ -237,6 +257,55 @@ async function connectorRoutes(app, options) {
     async (request) => {
       const auth = await users.authenticate(request);
       return youtube.runTool(auth, request.params.id, request.params.tool, request.body);
+    }
+  );
+
+  // ---- Gmail accounts and tools --------------------------------------------
+
+  app.get("/gmail/tools", async () => ({ tools: gmail.listTools() }));
+
+  app.post("/gmail/connect", async (request) => {
+    const auth = await users.authenticate(request);
+    return gmail.connect(auth, request.body);
+  });
+
+  // Google redirects the browser here. No app auth header: the user comes
+  // from the one-time state row created by /gmail/connect.
+  app.get("/gmail/callback", async (request, reply) => {
+    const result = await gmail.callback(request.query || {});
+    if (result.redirectUrl) return reply.redirect(result.redirectUrl);
+    return reply.code(result.ok ? 200 : 400).type("text/html; charset=utf-8").send(gmail.callbackPage(result));
+  });
+
+  app.get("/gmail/accounts", async (request) => {
+    const auth = await users.authenticate(request);
+    return gmail.listAccounts(auth);
+  });
+
+  app.post("/gmail/accounts/:id/default", { schema: { params: accountParams } }, async (request) => {
+    const auth = await users.authenticate(request);
+    return gmail.setDefault(auth, request.params.id);
+  });
+
+  app.delete("/gmail/accounts/:id", { schema: { params: accountParams } }, async (request) => {
+    const auth = await users.authenticate(request);
+    return gmail.remove(auth, request.params.id);
+  });
+
+  app.post(
+    "/gmail/accounts/:id/tools/:tool",
+    {
+      schema: {
+        params: {
+          type: "object",
+          properties: { id: { type: "string" }, tool: { type: "string" } },
+          required: ["id", "tool"]
+        }
+      }
+    },
+    async (request) => {
+      const auth = await users.authenticate(request);
+      return gmail.runTool(auth, request.params.id, request.params.tool, request.body);
     }
   );
 

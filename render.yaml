@@ -55,4 +55,16 @@ services:
         value: "true"
       - key: YOUTUBE_MAX_UPLOAD_BYTES
         value: "134217728"
+      - key: GMAIL_CLIENT_ID
+        sync: false
+      - key: GMAIL_CLIENT_SECRET
+        sync: false
+      - key: GMAIL_REDIRECT_URI
+        value: https://aicodepro.onrender.com/api/connectors/gmail/callback
+      - key: GMAIL_RETURN_URL
+        sync: false
+      - key: GMAIL_SEND_ENABLED
+        value: "true"
+      - key: GMAIL_MAX_ATTACHMENT_BYTES
+        value: "20971520"
     autoDeploy: true

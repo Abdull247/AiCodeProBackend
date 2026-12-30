@@ -17,12 +17,22 @@ function parseKey(raw) {
   return buf.length === 32 ? buf : null;
 }
 
+function keyOf(config) {
+  if (!config) return "";
+  return (
+    config.tokenEncryptionKey ||
+    (config.youtube && config.youtube.tokenEncryptionKey) ||
+    (config.gmail && config.gmail.tokenEncryptionKey) ||
+    ""
+  );
+}
+
 function isTokenVaultConfigured(config) {
-  return Boolean(parseKey(config && config.youtube && config.youtube.tokenEncryptionKey));
+  return Boolean(parseKey(keyOf(config)));
 }
 
 function requireKey(config) {
-  const key = parseKey(config && config.youtube && config.youtube.tokenEncryptionKey);
+  const key = parseKey(keyOf(config));
   if (!key) {
     throw new ApiError(
       503,
@@ -46,7 +56,7 @@ function decryptToken(payload, config) {
   const key = requireKey(config);
   const data = Buffer.isBuffer(payload) ? payload : Buffer.from(payload || []);
   if (data.length < 29) {
-    throw new ApiError(500, "TOKEN_DECRYPT_FAILED", "Stored YouTube token is not valid.");
+    throw new ApiError(500, "TOKEN_DECRYPT_FAILED", "Stored OAuth token is not valid.");
   }
   const iv = data.subarray(0, 12);
   const tag = data.subarray(12, 28);
@@ -59,7 +69,7 @@ function decryptToken(payload, config) {
     throw new ApiError(
       500,
       "TOKEN_DECRYPT_FAILED",
-      "Could not decrypt the stored YouTube token. Check that TOKEN_ENCRYPTION_KEY did not change."
+      "Could not decrypt the stored OAuth token. Check that TOKEN_ENCRYPTION_KEY did not change."
     );
   }
 }

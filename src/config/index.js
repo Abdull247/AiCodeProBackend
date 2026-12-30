@@ -78,6 +78,18 @@ module.exports = {
     tokenEncryptionKey: process.env.TOKEN_ENCRYPTION_KEY || "",
     analyticsEnabled: envFlag("YOUTUBE_ANALYTICS_ENABLED", true)
   },
+  // Gmail connector: Google OAuth 2.0 client and token encryption key. The same
+  // Google OAuth client as YouTube works; it needs its own redirect URI:
+  // <public backend URL>/api/connectors/gmail/callback.
+  gmail: {
+    clientId: process.env.GMAIL_CLIENT_ID || process.env.GOOGLE_CLIENT_ID || "",
+    clientSecret: process.env.GMAIL_CLIENT_SECRET || process.env.GOOGLE_CLIENT_SECRET || "",
+    redirectUri: process.env.GMAIL_REDIRECT_URI || "",
+    returnUrl: process.env.GMAIL_RETURN_URL || "",
+    tokenEncryptionKey: process.env.TOKEN_ENCRYPTION_KEY || "",
+    sendEnabled: envFlag("GMAIL_SEND_ENABLED", true),
+    maxAttachmentBytes: Number(process.env.GMAIL_MAX_ATTACHMENT_BYTES) || 20 * 1024 * 1024
+  },
   // Auto-reply agent that runs inside the backend for WhatsApp links. It uses
   // an OpenAI-compatible chat completions API; the model and fallbacks can be
   // overridden per link in the connector settings.
